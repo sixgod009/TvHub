@@ -1949,6 +1949,23 @@ body.drawer-open {
   font-size: 12px;
 }
 
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.btn-danger {
+  border-color: rgba(232, 98, 98, 0.45);
+  background: rgba(232, 98, 98, 0.12);
+  color: #f08c8c;
+}
+
+.btn-danger:hover {
+  border-color: rgba(232, 98, 98, 0.75);
+  background: rgba(232, 98, 98, 0.2);
+}
+
 /* ---------- player ---------- */
 
 .player-wrap {
@@ -2090,6 +2107,147 @@ body.drawer-open {
 
 .player-message:empty {
   display: none;
+}
+
+/* 播放 HUD：左上时钟、网速，右下时间轴；长按时右上角出 2× 标签 */
+.player-hud {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.86);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.player-hud[hidden] {
+  display: none;
+}
+
+.player-hud span {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(8, 9, 12, 0.5);
+  backdrop-filter: blur(6px);
+}
+
+.hud-net {
+  color: var(--accent);
+}
+
+.hud-time {
+  margin-left: auto;
+}
+
+.player-speed-tag {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(244, 193, 93, 0.9);
+  color: #1b1305;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.player-speed-tag[hidden] {
+  display: none;
+}
+
+.float-btn {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(8, 9, 12, 0.55);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  backdrop-filter: blur(8px);
+  transition: 0.18s ease;
+}
+
+.float-btn:hover {
+  border-color: rgba(244, 193, 93, 0.6);
+  color: var(--accent);
+}
+
+.float-btn[hidden] {
+  display: none;
+}
+
+.float-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.player-cast {
+  top: 12px;
+  right: 64px;
+}
+
+.player-ep-btn {
+  right: 14px;
+  bottom: 52px;
+}
+
+.player-ep-panel {
+  position: absolute;
+  right: 12px;
+  bottom: 94px;
+  left: 12px;
+  z-index: 7;
+  max-height: 62%;
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(10, 11, 16, 0.94);
+  backdrop-filter: blur(12px);
+}
+
+.player-ep-panel[hidden] {
+  display: none;
+}
+
+.ep-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ep-panel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 7px;
+}
+
+/* 长按拖动进度条会把画面选中变蓝，按住时禁用选择更贴近原生播放器手感 */
+.player-shell {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* 播放器状态条：寻找片源 → 对比速度 → 加载画面 → 正在播放 */
@@ -2789,6 +2947,60 @@ html.tv .gh-link {
 .source-toolbar b {
   color: var(--accent);
   font-weight: 600;
+}
+
+.source-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.source-io-tip {
+  margin: -4px 0 18px;
+  padding: 12px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.source-io-tip strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.source-io-tip ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.source-io-tip code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.source-pick {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.source-pick[hidden] {
+  display: none;
+}
+
+.source-pick input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
 }
 
 .source-groups-panel {
