@@ -32,6 +32,7 @@ import {
   flushProgress,
   setDirectFailoverHandler
 } from './player.js'
+import { bindPlayerExtras, releasePlayerExtras } from '../lib/player-extras.js'
 
 export { renderDetailRoute, stopPlayer, flushProgress, playDirect }
 
@@ -443,6 +444,18 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
           <small id="overlayNote">${esc(overlayNote)}</small>
         </div>
       </div>
+      <div class="player-hud" id="playerHud" hidden>
+        <span class="hud-clock" id="hudClock">--:--</span>
+        <span class="hud-net" id="hudNet">0 KB/s</span>
+        <span class="hud-time" id="hudTime">00:00 / 00:00</span>
+      </div>
+      <div class="player-speed-tag" id="playerSpeedTag" hidden></div>
+      <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
+      <button type="button" class="float-btn player-ep-btn" id="playerEpBtn" hidden aria-expanded="false" aria-controls="playerEpPanel">选集</button>
+      <div class="player-ep-panel" id="playerEpPanel" hidden role="dialog" aria-label="选集">
+        <div class="ep-panel-head"><b id="epPanelTitle">选集</b><button type="button" class="btn btn-small btn-ghost" id="epPanelClose">关闭</button></div>
+        <div class="ep-panel-grid" id="epPanelGrid"></div>
+      </div>
       <div class="player-message" id="playerMessage"></div>
       <div class="player-stage" id="playerStage" hidden><i></i><span id="playerStageText"></span></div>
       <div class="player-loading" id="playerLoading" hidden><span class="spinner"></span></div>
@@ -601,6 +614,8 @@ function showDetail(group, meta, options = {}) {
   state.episodeOrder = 'asc'
   state.lineToken += 1
   state.player.tried = new Set()
+  // 上一部片子挂着的长按/HUD/投屏监听都指着已经要换掉的节点，先收掉
+  releasePlayerExtras()
 
   const resume = findWatch(group)
   const overlayLabel = resume ? `继续观看 · ${resume.episodeName || '正片'}` : '开始播放'
@@ -620,6 +635,8 @@ function showDetail(group, meta, options = {}) {
   const overlay = document.getElementById('playerOverlay')
   overlay.style.backgroundImage = poster ? `url("${poster}")` : ''
   overlay.addEventListener('click', playInitial)
+  // 长按 2 倍速、投屏、播放 HUD、播放器内选集都挂在这儿；电视壳没有网页播放器，跳过
+  if (!tvMode) bindPlayerExtras({ playEpisodeAt: playEpisode })
 
   document.getElementById('detailFav')?.addEventListener('click', () => toggleFavorite(group, true))
   document.getElementById('detailBack')?.addEventListener('click', () => {

@@ -232,6 +232,9 @@ function updatePlayerStage() {
   const line = state.lines[state.lineIndex]
   const source = line ? shortSourceName(line.sourceName) : ''
   let stage = null
+  // 播放器内选集面板开着：换集、换线时会刷出一条「正在播放」，把这个面板顶掉
+  const epPanel = document.getElementById('playerEpPanel')
+  const epOpen = !!(epPanel && !epPanel.hidden)
 
   if (state.player.playing && state.player.kind !== 'frame') {
     stage = playbackStarted()
@@ -253,7 +256,7 @@ function updatePlayerStage() {
     stage = { tone: '', text: `找到 ${state.lines.length} 条线路 · 准备播放` }
   }
 
-  box.hidden = !stage
+  box.hidden = !stage || epOpen
   if (!stage) return
   box.className = 'player-stage' + (stage.tone ? ' ' + stage.tone : '')
   text.textContent = stage.text

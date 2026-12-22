@@ -84,10 +84,27 @@ function renderSources() {
 
       <div class="source-toolbar">
         <span>已启用 <b>${enabled.length}</b> / ${state.sources.length} 个片源 · 搜索时并发请求 ${state.searchConcurrency || 6} 个</span>
-        <div style="display:flex;gap:8px">
+        <div class="source-toolbar-actions">
+          <button type="button" class="btn btn-small btn-ghost" id="exportSources">导出接口</button>
+          <button type="button" class="btn btn-small btn-ghost" id="importSources">导入接口</button>
+          <button type="button" class="btn btn-small btn-ghost" id="bulkToggle">批量选择</button>
+          <button type="button" class="btn btn-small btn-ghost" id="bulkAll" hidden>全选</button>
+          <button type="button" class="btn btn-small btn-danger" id="bulkDelete" hidden>删除所选</button>
           <button type="button" class="btn btn-small" id="resetSources">恢复默认</button>
           <a class="btn btn-small" href="#/">去搜索</a>
         </div>
+      </div>
+
+      <input type="file" id="importSourceFile" accept=".json,application/json,text/plain" hidden>
+
+      <div class="source-io-tip" id="sourceIoTip">
+        <strong>导入排列规则</strong>
+        <ol>
+          <li>支持本页「导出接口」生成的 JSON，也认 TVBox 数组、<code>{sites:[…]}</code>、<code>{items:[…]}</code>、<code>{sources:[…]}</code> 这几种写法。</li>
+          <li>导入的接口按文件里的 <code>priority</code> 从小到大排；没写 priority 的按它在文件中的出现顺序，接在现有接口后面。</li>
+          <li>和现有接口地址重复的会跳过，不会覆盖本地已有的启用状态与顺序。</li>
+          <li><code>enabled:false</code> 的接口照样导入，但默认关闭；导入后可以用上移/下移再手动调。</li>
+        </ol>
       </div>
 
       <form class="add-source" id="addSourceForm">
@@ -235,6 +252,42 @@ function renderSources() {
 
   const list = document.querySelector('.source-list')
   if (list) {
+    document.getElementById('bulkToggle')?.addEventListener('click', () => setBulkMode(!state.bulkMode))
+    document.getElementById('bulkAll')?.addEventListener('click', () => {
+      const picks = [...document.querySelectorAll('[data-pick]')]
+      const allOn = picks.length > 0 && picks.every(input => input.checked)
+      picks.forEach(input => { input.checked = !allOn })
+      updateBulkBar()
+    })
+    document.getElementById('bulkDelete')?.addEventListener('click', () => {
+      const ids = [...document.querySelectorAll('[data-pick]:checked')].map(input => input.dataset.pick)
+      if (!ids.length) return
+      const names = ids
+        .map(id => state.sources.find(item => item.id === id))
+        .filter(Boolean)
+        .map(item => item.name)
+      const preview = names.slice(0, 5).join('、') + (names.length > 5 ? ` 等 ${names.length} 个` : '')
+      if (!confirm(`确定删除这 ${ids.length} 个接口？\n${preview}\n\n分组里引用它们的成员会一起移除。`)) return
+      state.sources = state.sources.filter(item => !ids.includes(item.id))
+      state.sourceGroups.forEach(group => {
+        group.sourceIds = group.sourceIds.filter(id => !ids.includes(id))
+      })
+      persistSources()
+      persistSourceGroups()
+      setBulkMode(false)
+      renderSources()
+      showToast(`已删除 ${ids.length} 个接口`)
+    })
+    document.getElementById('exportSources')?.addEventListener('click', exportSources)
+    document.getElementById('importSources')?.addEventListener('click', () => {
+      document.getElementById('importSourceFile')?.click()
+    })
+    document.getElementById('importSourceFile')?.addEventListener('change', event => {
+      const file = event.target.files && event.target.files[0]
+      event.target.value = ''
+      if (file) importSourcesFromFile(file)
+    })
+
     list.addEventListener('click', event => {
       const test = event.target.closest('[data-test]')
       if (test) {
@@ -264,6 +317,10 @@ function renderSources() {
     })
 
     list.addEventListener('change', event => {
+      if (event.target.matches && event.target.matches('[data-pick]')) {
+        updateBulkBar()
+        return
+      }
       const input = event.target.closest('[data-toggle]')
       if (!input) return
       const source = state.sources.find(item => item.id === input.dataset.toggle)
@@ -516,6 +573,7 @@ function sourceRow(source, index, total) {
   const enabled = source.enabled !== false
   return `
     <div class="source-row${enabled ? '' : ' is-off'}" data-row="${escAttr(source.id)}">
+      <label class="source-pick" hidden><input type="checkbox" data-pick="${escAttr(source.id)}" aria-label="选中 ${escAttr(source.name)}"></label>
       <label class="switch" role="switch" tabindex="0" aria-checked="${enabled}" aria-label="启用 ${escAttr(source.name)}">
         <input type="checkbox" data-toggle="${escAttr(source.id)}"${enabled ? ' checked' : ''}>
         <span></span>
@@ -534,6 +592,166 @@ function sourceRow(source, index, total) {
       </div>
     </div>
   `
+}
+
+/* ---------------- 导出 / 导入 / 批量删除 ---------------- */
+
+// 导出格式就是本站自己的备份格式：版本、导出时间、顺序都在里面，导回来能原样排好
+function exportSources() {
+  const sorted = state.sources.slice().sort((a, b) => (a.priority || 99) - (b.priority || 99))
+  const payload = {
+    version: 1,
+    app: 'TvHub',
+    exportedAt: new Date().toISOString(),
+    count: sorted.length,
+    items: sorted.map((source, index) => ({
+      order: index + 1,
+      id: source.id,
+      name: source.name,
+      url: source.url,
+      priority: source.priority || index + 1,
+      enabled: source.enabled !== false,
+      note: source.note || '',
+      custom: !!source.custom
+    }))
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const stamp = new Date().toISOString().slice(0, 10)
+  link.href = url
+  link.download = `tvhub-sources-${stamp}.json`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 3000)
+  showToast(`已导出 ${payload.count} 个接口`)
+}
+
+// TVBox 配置里站点叫 sites、本站备份叫 items，还有人直接贴一个数组：这几种都认
+function pickImportList(data) {
+  if (Array.isArray(data)) return data
+  if (!data || typeof data !== 'object') return []
+  for (const key of ['items', 'sites', 'sources', 'list', 'data']) {
+    if (Array.isArray(data[key])) return data[key]
+  }
+  return []
+}
+
+function importEntryOf(entry, index) {
+  if (!entry || typeof entry !== 'object') return null
+  // TVBox 站点没有 url，接口地址在 api 字段里
+  const rawUrl = entry.url || entry.api || entry.apiUrl || ''
+  let url = ''
+  try {
+    const parsed = new URL(String(rawUrl).trim())
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    url = parsed.toString()
+  } catch {
+    return null
+  }
+  const name = String(entry.name || entry.title || entry.key || new URL(url).hostname).trim().slice(0, 24)
+  const priority = Number.isFinite(Number(entry.priority)) ? Number(entry.priority) : null
+  return {
+    name,
+    url,
+    // 没写顺序的排在文件末尾，按出现顺序依次累加
+    order: Number.isFinite(Number(entry.order)) ? Number(entry.order) : index + 1,
+    priority,
+    enabled: entry.enabled !== false && entry.searchable !== false,
+    note: String(entry.note || entry.remarks || '导入接口').slice(0, 60)
+  }
+}
+
+async function importSourcesFromFile(file) {
+  let data
+  try {
+    data = JSON.parse(await file.text())
+  } catch {
+    showToast('导入失败：文件不是合法的 JSON')
+    return
+  }
+  const list = pickImportList(data)
+  if (!list.length) {
+    showToast('导入失败：文件里没有接口列表')
+    return
+  }
+
+  const existing = new Set(state.sources.map(item => normalizeUrl(item.url)))
+  const accepted = []
+  let skipped = 0
+  list.forEach((entry, index) => {
+    const parsed = importEntryOf(entry, index)
+    if (!parsed) {
+      skipped += 1
+      return
+    }
+    const key = normalizeUrl(parsed.url)
+    // 文件内部重复的也算跳过，不然同一个接口会进来两遍
+    if (existing.has(key)) {
+      skipped += 1
+      return
+    }
+    existing.add(key)
+    accepted.push(parsed)
+  })
+
+  if (!accepted.length) {
+    showToast(`没有可导入的接口，跳过 ${skipped} 个`)
+    return
+  }
+
+  // 排列规则：写了 priority 的按 priority 升序，Priority 相同的按文件顺序；都没写的按出现顺序
+  accepted.sort((a, b) => {
+    const pa = a.priority == null ? Number.MAX_SAFE_INTEGER : a.priority
+    const pb = b.priority == null ? Number.MAX_SAFE_INTEGER : b.priority
+    return pa - pb || a.order - b.order
+  })
+
+  const base = state.sources.reduce((max, item) => Math.max(max, Number(item.priority) || 0), 0)
+  accepted.forEach((entry, index) => {
+    state.sources.push({
+      id: 'imported-' + Date.now() + '-' + index,
+      name: entry.name,
+      url: entry.url,
+      priority: base + index + 1,
+      enabled: entry.enabled,
+      note: entry.note,
+      custom: true
+    })
+  })
+  persistSources()
+  renderSources()
+  showToast(`导入完成：新增 ${accepted.length} 个，跳过 ${skipped} 个`)
+}
+
+// 批量选择：只切可见性，选中集合存在 DOM 上，翻页/重渲染就清空
+function updateBulkBar() {
+  const picks = [...document.querySelectorAll('[data-pick]')]
+  const checked = picks.filter(input => input.checked).length
+  const all = document.getElementById('bulkAll')
+  const del = document.getElementById('bulkDelete')
+  if (all) {
+    all.hidden = !state.bulkMode
+    all.textContent = checked && checked === picks.length ? '取消全选' : '全选'
+    all.disabled = !picks.length
+  }
+  if (del) {
+    del.hidden = !state.bulkMode
+    del.disabled = !checked
+    del.textContent = checked ? `删除所选（${checked}）` : '删除所选'
+  }
+}
+
+function setBulkMode(on) {
+  state.bulkMode = !!on
+  document.querySelectorAll('[data-pick]').forEach(input => {
+    input.closest('.source-pick')?.toggleAttribute('hidden', !on)
+    if (!on) input.checked = false
+  })
+  const toggle = document.getElementById('bulkToggle')
+  if (toggle) toggle.textContent = on ? '退出批量' : '批量选择'
+  updateBulkBar()
 }
 
 function renderSourceGroups() {

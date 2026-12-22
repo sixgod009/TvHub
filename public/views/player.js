@@ -11,6 +11,7 @@ import { isFavorite, toggleFavorite } from '../lib/favorites.js'
 import { renderAltSources, updateOverlayLabel, playbackStarted, updatePlayerStage } from './line-panel.js'
 import { clearMediaTests } from './media-test.js'
 import { openTvStage, closeTvStage, dismissTvStageSoon } from './tv-stage.js'
+import { noteHlsFragment } from '../lib/player-extras.js'
 
 export {
   renderEpisodes,
@@ -187,6 +188,8 @@ function playEpisode(lineIndex, episodeIndex, options = {}) {
   resetPlayerMedia()
   showLoading()
   setMessage('正在加载：' + episode.name)
+  // 选集面板里点完就收起；高亮在下次打开时重算
+  if (typeof state.player.closeEpisodePanel === 'function') state.player.closeEpisodePanel()
 
   saveWatch(episode)
 
@@ -216,6 +219,9 @@ function clearNativeState() {
 function resetPlayerMedia() {
   state.player.token += 1
   clearTimeout(state.player.timer)
+  // 播放 HUD 的网速来自 hls 分片回调，换片子就得清零，不然新片开头显示的还是上一部的速率
+  state.player.bitrate = 0
+  if (typeof state.player.closeEpisodePanel === 'function') state.player.closeEpisodePanel()
   clearNativeState()
   if (state.player.hls) {
     try { state.player.hls.destroy() } catch {}
@@ -316,7 +322,11 @@ async function playMedia(url, options) {
     })
     // 每次有进展就重新计时，慢但能播的线路不该被判死
     hls.on(Hls.Events.LEVEL_LOADED, () => nudgePlaybackTimeout(token))
-    hls.on(Hls.Events.FRAG_LOADED, () => nudgePlaybackTimeout(token))
+    hls.on(Hls.Events.FRAG_LOADED, (event, data) => {
+      nudgePlaybackTimeout(token)
+      // 实测分片码率交给播放 HUD，用来显示真实网速
+      noteHlsFragment(data)
+    })
     hls.loadSource(sourceUrl)
     hls.attachMedia(video)
     hls.once(Hls.Events.MANIFEST_PARSED, () => {
