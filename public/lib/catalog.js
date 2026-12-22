@@ -12,12 +12,13 @@ const CONCURRENCY = 6
 // onPartial：每个源回来就回调一次已合并的结果。缓存命中的源是瞬间返回的，
 // 先把这部分铺到屏幕上，别让一个慢源把整页拖住。
 async function fetchBrowsePage(category, page, options = {}) {
-  const sources = activeSources(enabledSources()).slice(0, PAGE_SOURCES)
+  const allowed = activeSources(enabledSources())
+  const sources = options.sourceId ? allowed.filter(source => source.id === options.sourceId) : allowed.slice(0, PAGE_SOURCES)
   const collected = []
   let anyMore = false
   await runPool(sources, CONCURRENCY, async source => {
     try {
-      const data = await getJSON(browsePath(source, category, page), { signal: options.signal })
+      const data = await getJSON(browsePath(source, category, page, options.typeId), { signal: options.signal })
       if (data.hasMore) anyMore = true
       for (const item of data.items || []) {
         collected.push({ ...item, sourceId: source.id, sourceName: source.name, sourceUrl: source.url || '' })
@@ -25,11 +26,11 @@ async function fetchBrowsePage(category, page, options = {}) {
     } catch {}
     if (options.onPartial) {
       try {
-        options.onPartial(mergeItems(collected, new Set()), anyMore)
+        options.onPartial(mergeItems(collected, new Set(), category !== 'latest'), anyMore)
       } catch {}
     }
   })
-  return { items: mergeItems(collected, new Set()), hasMore: anyMore }
+  return { items: mergeItems(collected, new Set(), category !== 'latest'), hasMore: anyMore }
 }
 
 function openBrowseCard(card) {
@@ -48,14 +49,20 @@ function openBrowseCard(card) {
   })
 }
 
-function browsePath(source, category, page) {
+function browsePath(source, category, page, typeId = '') {
   const params = new URLSearchParams({ cat: category, page: String(page) })
+  if (typeId) params.set('type', typeId)
   if (source.custom) params.set('url', source.url)
   else params.set('source', source.id)
   return '/api/browse?' + params
 }
 
-function mergeItems(items, seen) {
+async function fetchSourceClasses(source) {
+  const data = await getJSON(browsePath(source, 'classes', 1))
+  return Array.isArray(data.classes) ? data.classes : []
+}
+
+function mergeItems(items, seen, sort = true) {
   const byKey = new Map()
   for (const item of items) {
     if (!item || !item.name) continue
@@ -65,7 +72,7 @@ function mergeItems(items, seen) {
     if (!hit || betterItem(item, hit)) byKey.set(key, item)
   }
   const list = [...byKey.values()]
-  list.sort((a, b) => (b.year || '').localeCompare(a.year || '') || String(a.name).localeCompare(String(b.name), 'zh-Hans-CN'))
+  if (sort) list.sort((a, b) => (b.year || '').localeCompare(a.year || '') || String(a.name).localeCompare(String(b.name), 'zh-Hans-CN'))
   list.forEach(item => seen.add(mergeKey(item)))
   return list
 }
@@ -118,4 +125,4 @@ function browseCard(item, index) {
   `
 }
 
-export { fetchBrowsePage, browseCard, browseKey, openBrowseCard }
+export { fetchBrowsePage, fetchSourceClasses, browseCard, browseKey, openBrowseCard }
