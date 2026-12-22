@@ -1087,6 +1087,19 @@ body.is-home.home-no-hero .site-header {
   color: var(--text);
 }
 
+.source-group-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.source-group-select-all input {
+  accent-color: var(--accent);
+}
+
 /* 首页分类 tab：滚到网格时吸在顶栏下面，方便随时切分类。
  * 只作用于网页端，电视端的字号和间距仍由 tv.css 决定。 */
 html:not(.tv) .home-library .browse-tabs {
