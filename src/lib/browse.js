@@ -7,7 +7,7 @@ import { assertPublicUrl } from './url.js'
 import { normalizeListItem } from './maccms.js'
 import { HttpError } from './errors.js'
 
-export const BROWSE_VERSION = 2
+export const BROWSE_VERSION = 3
 
 export const BROWSE_CATEGORIES = [
   { id: 'movie', title: '电影', note: '动作、喜剧、科幻、悬疑' },
@@ -46,7 +46,7 @@ const CACHE_BROWSE_EMPTY_TTL = 120
 const MAX_ITEMS = 40
 
 export function isBrowseCategory(id) {
-  return CATEGORY_IDS.has(String(id || ''))
+  return CATEGORY_IDS.has(String(id || '')) || id === 'latest' || id === 'native'
 }
 
 export function browseCategory(id) {
@@ -83,7 +83,21 @@ function contentTypeOf(name) {
 }
 
 // 一段片库查询：直接拿 source + 分类 + 页码，合并最多两个叶子类目的结果。
-export async function browseSource(source, catId, page, ctx) {
+export async function browseSource(source, catId, page, ctx, typeId = '') {
+  if (catId === 'latest' || catId === 'native') {
+    if (catId === 'native') {
+      const classes = await sourceClasses(source, ctx)
+      if (!classes.some(item => item.id === typeId && !EXCLUDE_TYPE.test(item.name))) {
+        throw new HttpError(400, '接口分类不存在', 'bad_category')
+      }
+    }
+    const data = await requestCms(source, { ac: 'videolist', pg: page, ...(catId === 'native' ? { t: typeId } : {}) })
+    const raw = (Array.isArray(data.list) ? data.list : []).filter(item => !EXCLUDE_TYPE.test(String(item && item.type_name || '')))
+    const items = dedupeItems(raw)
+    const pagecount = Number(data.pagecount) || 0
+    return { source: { id: source.id, name: source.name }, category: catId, page, via: catId,
+      items, hasMore: pagecount ? page < pagecount : raw.length >= 15, updatedAt: new Date().toISOString() }
+  }
   const classes = await sourceClasses(source, ctx).catch(() => [])
   const picked = pickClasses(classes, catId, 6)
   let raw = []
@@ -128,16 +142,16 @@ export async function browseSource(source, catId, page, ctx) {
   }
 }
 
-export function browseCacheKey(source, catId, page) {
+export function browseCacheKey(source, catId, page, typeId = '') {
   return 'browse/v' + BROWSE_VERSION + '/' + catId + '/' + page + '/' +
-    cacheKeyOf(source, { cat: catId, page })
+    cacheKeyOf(source, { cat: catId, page, typeId })
 }
 
 export function browseTtlOf(value) {
   return value && value.items && value.items.length ? CACHE_BROWSE_TTL : CACHE_BROWSE_EMPTY_TTL
 }
 
-async function sourceClasses(source, ctx) {
+export async function sourceClasses(source, ctx) {
   const key = 'browse/classes/v' + BROWSE_VERSION + '/' + cacheKeyOf(source, { kind: 'class' })
   const { value } = await cachedJson(key, CACHE_CLASSES_TTL, async () => {
     const data = await requestCms(source, { ac: 'list', pg: 1 })
@@ -147,7 +161,7 @@ async function sourceClasses(source, ctx) {
         id: String(item.type_id || item.tid || item.id || '').trim(),
         name: String(item.type_name || item.name || '').trim()
       }))
-      .filter(item => item.id && item.name)
+      .filter(item => item.id && item.name && !EXCLUDE_TYPE.test(item.name))
   }, ctx)
   return Array.isArray(value) ? value : []
 }
