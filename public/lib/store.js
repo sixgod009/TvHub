@@ -11,6 +11,8 @@ export function persistFavorites() {
 
 const STORAGE = {
   sources: 'tvhub:sources:v1',
+  sourceGroups: 'tvhub:source-groups:v1',
+  activeSourceGroup: 'tvhub:active-source-group:v1',
   favorites: 'tvhub:favorites:v1',
   watch: 'tvhub:watch:v1',
   history: 'tvhub:history:v1',
@@ -19,6 +21,8 @@ const STORAGE = {
 
 const state = {
   sources: [],
+  sourceGroups: [],
+  activeSourceGroupId: 'all',
   sourcesVersion: 0,
   sourcesError: '',
   config: null,

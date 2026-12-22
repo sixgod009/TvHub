@@ -1,6 +1,7 @@
 // 站点 API 封装：搜索/详情请求、并发池、片源列表和图片地址。
 import { state } from './store.js'
 import { cacheRead, cacheWrite } from './cache.js'
+import { activeSources } from './source-groups.js'
 
 export const SEARCH_CONCURRENCY = 6
 export { collectItemsProgressive, searchPath, detailPath, getJSON, runPool, enabledSources, posterSrc, imageUrl }
@@ -16,7 +17,7 @@ const CACHE_TTL = {
 const inflight = new Map()
 
 async function collectItemsProgressive(keyword, options = {}) {
-  const sources = enabledSources()
+  const sources = activeSources(enabledSources())
   const items = []
   const errors = []
   let done = 0

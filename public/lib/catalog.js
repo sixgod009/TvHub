@@ -2,6 +2,7 @@
 // 分类页已经并进首页，这里只留首页要用的部分。
 import { baseTitle, esc, escAttr, firstChar } from './text.js'
 import { enabledSources, getJSON, imageUrl, runPool } from './api.js'
+import { activeSources } from './source-groups.js'
 import { openTitle } from './nav.js'
 
 const PAGE_SOURCES = 8
@@ -11,7 +12,7 @@ const CONCURRENCY = 6
 // onPartial：每个源回来就回调一次已合并的结果。缓存命中的源是瞬间返回的，
 // 先把这部分铺到屏幕上，别让一个慢源把整页拖住。
 async function fetchBrowsePage(category, page, options = {}) {
-  const sources = enabledSources().slice(0, PAGE_SOURCES)
+  const sources = activeSources(enabledSources()).slice(0, PAGE_SOURCES)
   const collected = []
   let anyMore = false
   await runPool(sources, CONCURRENCY, async source => {
