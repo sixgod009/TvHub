@@ -1068,6 +1068,25 @@ body.is-home.home-no-hero .site-header {
   margin-top: 26px;
 }
 
+.home-source-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  margin: 0 0 8px auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.home-source-group select {
+  max-width: min(52vw, 240px);
+  padding: 8px 30px 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+  color: var(--text);
+}
+
 /* 首页分类 tab：滚到网格时吸在顶栏下面，方便随时切分类。
  * 只作用于网页端，电视端的字号和间距仍由 tv.css 决定。 */
 html:not(.tv) .home-library .browse-tabs {
@@ -1254,6 +1273,12 @@ button.browse-tab {
   font-size: clamp(26px, 3.2vw, 36px);
   font-weight: 700;
   line-height: 1.15;
+}
+
+.search-group-label {
+  margin: 6px 0 0;
+  color: var(--dim);
+  font-size: 12px;
 }
 
 .search-meta {
@@ -2751,6 +2776,143 @@ html.tv .gh-link {
 .source-toolbar b {
   color: var(--accent);
   font-weight: 600;
+}
+
+.source-groups-panel {
+  margin: 22px 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.source-groups-panel .settings-section-head {
+  margin: 0 0 5px;
+}
+
+.source-groups-help,
+.source-groups-empty {
+  margin: 0 0 12px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.source-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.source-group-choice,
+.source-group-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.source-group-choice {
+  flex: 1;
+  cursor: pointer;
+}
+
+.source-group-choice input,
+.source-group-options input {
+  accent-color: var(--accent);
+}
+
+.source-group-choice span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.source-group-choice strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.source-group-choice small {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.source-group-item-actions,
+.source-group-actions {
+  display: flex;
+  gap: 7px;
+}
+
+.source-group-item-actions button,
+.source-group-actions button {
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.source-group-item-actions button:hover,
+.source-group-actions button:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.source-group-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.source-group-form > input {
+  width: min(100%, 340px);
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+  color: var(--text);
+}
+
+.source-group-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.source-group-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.source-group-options label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-group-actions button[type="submit"] {
+  border-color: rgba(244, 193, 93, 0.4);
+  background: rgba(244, 193, 93, 0.12);
+  color: var(--accent);
 }
 
 .source-list {
