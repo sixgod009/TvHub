@@ -6,7 +6,7 @@ import { cleanText, stripTags } from './lib/text.js'
 import { assertPublicUrl, looksPlaylistUrl, normalizeRemoteUrl } from './lib/url.js'
 import { fetchWithTimeout, readTextLimited, readBytesLimited, corsHeaders, json } from './lib/http.js'
 import { collectSearchItems, normalizeListItem, parsePlayGroups } from './lib/maccms.js'
-import { CACHE_BROWSE_TTL, browseCacheKey, browseSource, browseTtlOf, isBrowseCategory } from './lib/browse.js'
+import { CACHE_BROWSE_TTL, browseCacheKey, browseSource, browseTtlOf, isBrowseCategory, sourceClasses } from './lib/browse.js'
 import { rewriteManifest } from './lib/manifest.js'
 import { CACHE_SCHEMA, cachedJson, cacheKeyOf, getCache } from './lib/cache.js'
 import { hashText, resolveConfig } from './lib/config.js'
@@ -490,13 +490,18 @@ async function handleDetail(request, env, ctx, url) {
 async function handleBrowse(request, env, ctx, url) {
   const source = resolveSource(url, env)
   const category = cleanText(url.searchParams.get('cat'), 20) || 'movie'
+  if (category === 'classes') {
+    const classes = await sourceClasses(source, ctx)
+    return json({ ok: true, classes }, 200, request, env, { 'Cache-Control': 'public, max-age=300' })
+  }
   if (!isBrowseCategory(category)) throw new HttpError(400, '未知的片库分类', 'bad_category')
+  const typeId = cleanText(url.searchParams.get('type'), 80)
   const page = clampInt(url.searchParams.get('page'), 1, 1, 20)
 
   const { value, cached } = await cachedJson(
-    browseCacheKey(source, category, page),
+    browseCacheKey(source, category, page, typeId),
     CACHE_BROWSE_TTL,
-    () => browseSource(source, category, page, ctx),
+    () => browseSource(source, category, page, ctx, typeId),
     ctx,
     browseTtlOf
   )
