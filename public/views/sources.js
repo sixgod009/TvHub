@@ -69,6 +69,7 @@ function renderSources() {
         <div class="source-group-list" id="sourceGroupList">${renderSourceGroups()}</div>
         <form class="source-group-form" id="sourceGroupForm">
           <input id="sourceGroupName" type="text" placeholder="分组名称，例如：动漫源" maxlength="24" required>
+          <label class="source-group-select-all"><input id="sourceGroupSelectAll" type="checkbox"> 全选接口</label>
           <div class="source-group-options" id="sourceGroupOptions">${renderSourceGroupOptions()}</div>
           <div class="source-group-actions">
             <button type="submit" id="saveSourceGroup">添加分组</button>
@@ -141,6 +142,20 @@ function renderSources() {
 
   let editingGroupId = ''
   const groupForm = document.getElementById('sourceGroupForm')
+  const selectAll = document.getElementById('sourceGroupSelectAll')
+  const syncSelectAll = () => {
+    const inputs = [...groupForm.querySelectorAll('input[data-group-source]')]
+    const checked = inputs.filter(input => input.checked).length
+    selectAll.checked = inputs.length > 0 && checked === inputs.length
+    selectAll.indeterminate = checked > 0 && checked < inputs.length
+    selectAll.disabled = !inputs.length
+  }
+  selectAll.addEventListener('change', () => {
+    groupForm.querySelectorAll('input[data-group-source]').forEach(input => { input.checked = selectAll.checked })
+    syncSelectAll()
+  })
+  groupForm.addEventListener('change', syncSelectAll)
+  syncSelectAll()
   groupForm?.addEventListener('submit', event => {
     event.preventDefault()
     const name = document.getElementById('sourceGroupName').value.trim().slice(0, 24)
@@ -175,6 +190,7 @@ function renderSources() {
       editingGroupId = group.id
       document.getElementById('sourceGroupName').value = group.name
       groupForm.querySelectorAll('input[data-group-source]').forEach(input => { input.checked = group.sourceIds.includes(input.dataset.groupSource) })
+      syncSelectAll()
       document.getElementById('saveSourceGroup').textContent = '保存分组'
       document.getElementById('cancelSourceGroupEdit').hidden = false
       document.getElementById('sourceGroupName').focus()
