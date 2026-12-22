@@ -4,6 +4,7 @@ import { app, setTitle, showToast } from '../lib/ui.js'
 import { cssEscape, esc, escAttr, normalizeUrl, tvboxKey } from '../lib/text.js'
 import { enabledSources, getJSON } from '../lib/api.js'
 import { loadSources, persistSources } from '../lib/source-list.js'
+import { activeSourceGroupName, persistSourceGroups, setActiveSourceGroup } from '../lib/source-groups.js'
 
 export { renderSources }
 
@@ -62,6 +63,20 @@ function renderSources() {
         </div>
       </section>
 
+      <section class="source-groups-panel" aria-labelledby="sourceGroupsTitle">
+        <div class="settings-section-head"><h2 id="sourceGroupsTitle">常用接口分组</h2></div>
+        <p class="source-groups-help">把已添加的接口组成不同分组，在首页选择分组后，搜索和首页片库只会请求该组中已启用的接口。</p>
+        <div class="source-group-list" id="sourceGroupList">${renderSourceGroups()}</div>
+        <form class="source-group-form" id="sourceGroupForm">
+          <input id="sourceGroupName" type="text" placeholder="分组名称，例如：动漫源" maxlength="24" required>
+          <div class="source-group-options" id="sourceGroupOptions">${renderSourceGroupOptions()}</div>
+          <div class="source-group-actions">
+            <button type="submit" id="saveSourceGroup">添加分组</button>
+            <button type="button" class="btn btn-small" id="cancelSourceGroupEdit" hidden>取消编辑</button>
+          </div>
+        </form>
+      </section>
+
       <div class="settings-section-head">
         <h2>片源管理</h2>
       </div>
@@ -110,6 +125,9 @@ function renderSources() {
   document.getElementById('resetSources')?.addEventListener('click', async () => {
     if (!confirm('恢复默认会丢弃自定义片源和启用状态，确定吗？')) return
     localStorage.removeItem(STORAGE.sources)
+    state.sourceGroups = []
+    setActiveSourceGroup('all')
+    persistSourceGroups()
     await loadSources()
     renderSources()
     showToast('已恢复默认片源')
@@ -119,6 +137,66 @@ function renderSources() {
     await loadSources()
     renderSources()
     showToast(state.sourcesError || '已重新加载')
+  })
+
+  let editingGroupId = ''
+  const groupForm = document.getElementById('sourceGroupForm')
+  groupForm?.addEventListener('submit', event => {
+    event.preventDefault()
+    const name = document.getElementById('sourceGroupName').value.trim().slice(0, 24)
+    const sourceIds = [...groupForm.querySelectorAll('input[data-group-source]:checked')].map(input => input.dataset.groupSource)
+    if (!name) return
+    if (!sourceIds.length) {
+      showToast('至少选择一个接口')
+      return
+    }
+    const duplicate = state.sourceGroups.some(group => group.id !== editingGroupId && group.name.toLocaleLowerCase() === name.toLocaleLowerCase())
+    if (duplicate) {
+      showToast('这个分组名称已经存在')
+      return
+    }
+    if (editingGroupId) {
+      const group = state.sourceGroups.find(item => item.id === editingGroupId)
+      if (group) Object.assign(group, { name, sourceIds })
+    } else {
+      state.sourceGroups.push({ id: 'group-' + Date.now(), name, sourceIds })
+    }
+    persistSourceGroups()
+    renderSources()
+    showToast(editingGroupId ? '分组已更新' : '分组已添加')
+  })
+
+  document.getElementById('cancelSourceGroupEdit')?.addEventListener('click', () => renderSources())
+  document.getElementById('sourceGroupList')?.addEventListener('click', event => {
+    const edit = event.target.closest('[data-edit-group]')
+    if (edit) {
+      const group = state.sourceGroups.find(item => item.id === edit.dataset.editGroup)
+      if (!group) return
+      editingGroupId = group.id
+      document.getElementById('sourceGroupName').value = group.name
+      groupForm.querySelectorAll('input[data-group-source]').forEach(input => { input.checked = group.sourceIds.includes(input.dataset.groupSource) })
+      document.getElementById('saveSourceGroup').textContent = '保存分组'
+      document.getElementById('cancelSourceGroupEdit').hidden = false
+      document.getElementById('sourceGroupName').focus()
+      return
+    }
+    const remove = event.target.closest('[data-delete-group]')
+    if (remove) {
+      const group = state.sourceGroups.find(item => item.id === remove.dataset.deleteGroup)
+      if (!group || !confirm(`删除接口分组「${group.name}」？`)) return
+      state.sourceGroups = state.sourceGroups.filter(item => item.id !== group.id)
+      persistSourceGroups()
+      renderSources()
+      showToast('接口分组已删除')
+    }
+  })
+
+  document.getElementById('sourceGroupList')?.addEventListener('change', event => {
+    const input = event.target.closest('[data-use-group]')
+    if (!input) return
+    setActiveSourceGroup(input.value)
+    renderSources()
+    showToast(`当前接口组：${activeSourceGroupName()}`)
   })
 
   document.getElementById('settingsSkipAuto')?.addEventListener('change', event => {
@@ -161,6 +239,8 @@ function renderSources() {
         if (!source || !source.custom) return
         if (!confirm(`删除自定义片源「${source.name}」？`)) return
         state.sources = state.sources.filter(item => item.id !== source.id)
+        state.sourceGroups.forEach(group => { group.sourceIds = group.sourceIds.filter(id => id !== source.id) })
+        persistSourceGroups()
         persistSources()
         renderSources()
         showToast('已删除')
@@ -277,7 +357,7 @@ function renderSources() {
       const okCount = presetItems.filter(item => item.status === 'ok').length
       presetBox.hidden = false
       presetBox.innerHTML = `
-        <p class="tvbox-presets-head">常用接口 <span>${okCount} 个已验证</span></p>
+        <p class="tvbox-presets-head">TVBox 配置预设 <span>${okCount} 个已验证</span></p>
         <div class="tvbox-preset-list">
           ${presetItems.map((item, index) => `
             <button type="button" class="tvbox-preset${item.status === 'ok' ? '' : ' is-unknown'}" data-preset="${index}" title="${esc(item.url)}">${esc(item.name)}</button>
@@ -438,6 +518,33 @@ function sourceRow(source, index, total) {
       </div>
     </div>
   `
+}
+
+function renderSourceGroups() {
+  const selected = state.activeSourceGroupId
+  return `
+    <label class="source-group-choice">
+      <input type="radio" name="activeSourceGroup" data-use-group value="all"${selected === 'all' ? ' checked' : ''}>
+      <span><strong>全部已启用接口</strong><small>搜索和首页片库使用所有已启用接口</small></span>
+    </label>
+    ${state.sourceGroups.map(group => `
+      <div class="source-group-item">
+        <label class="source-group-choice">
+          <input type="radio" name="activeSourceGroup" data-use-group value="${escAttr(group.id)}"${selected === group.id ? ' checked' : ''}>
+          <span><strong>${esc(group.name)}</strong><small>${group.sourceIds.length} 个接口 · ${group.sourceIds.filter(id => state.sources.some(source => source.id === id && source.enabled !== false)).length} 个已启用</small></span>
+        </label>
+        <div class="source-group-item-actions"><button type="button" data-edit-group="${escAttr(group.id)}">编辑</button><button type="button" data-delete-group="${escAttr(group.id)}">删除</button></div>
+      </div>
+    `).join('')}
+    ${state.sourceGroups.length ? '' : '<p class="source-groups-empty">还没有自定义分组。</p>'}
+  `
+}
+
+function renderSourceGroupOptions() {
+  if (!state.sources.length) return '<p class="source-groups-empty">请先添加接口，再创建分组。</p>'
+  return state.sources.slice().sort((a, b) => (a.priority || 99) - (b.priority || 99)).map(source => `
+    <label><input type="checkbox" data-group-source="${escAttr(source.id)}"><span>${esc(source.name)}${source.enabled === false ? '（已停用）' : ''}</span></label>
+  `).join('')
 }
 
 function moveSource(id, delta) {

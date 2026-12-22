@@ -4,6 +4,7 @@ import { app, ICONS, setTitle, showToast } from '../lib/ui.js'
 import { baseTitle, esc, escAttr, firstChar } from '../lib/text.js'
 import { buildGroups, groupKey, groupTypes, relevanceOf } from '../lib/group.js'
 import { SEARCH_CONCURRENCY, enabledSources, getJSON, posterSrc, runPool, searchPath } from '../lib/api.js'
+import { activeSourceGroupName, activeSources } from '../lib/source-groups.js'
 import { openGroup } from '../lib/nav.js'
 import { isFavorite, toggleFavorite } from '../lib/favorites.js'
 import { tvMode, focusFirst } from '../lib/tv.js'
@@ -83,7 +84,7 @@ function renderSearch(keyword, options = {}) {
     return
   }
 
-  const reuse = state.search && state.search.keyword === query && !options.force
+  const reuse = state.search && state.search.keyword === query && state.search.sourceSignature === activeSourceSignature() && !options.force
   if (!reuse) {
     startSearch(query)
   }
@@ -93,6 +94,7 @@ function renderSearch(keyword, options = {}) {
     <section class="search-view">
       <div class="search-head">
         <h1>${esc(query)}</h1>
+        <p class="search-group-label">接口组：${esc(activeSourceGroupName())}</p>
       </div>
 
       <div class="search-meta">
@@ -155,10 +157,12 @@ function startSearch(keyword) {
   const abort = new AbortController()
   state.searchAbort = abort
   const token = ++state.searchToken
-  const sources = enabledSources()
+  const sources = activeSources(enabledSources())
 
   state.search = {
     keyword,
+    sourceGroupId: state.activeSourceGroupId,
+    sourceSignature: sources.map(source => source.id).join('|'),
     items: [],
     errors: [],
     status: new Map(),
@@ -199,6 +203,10 @@ function startSearch(keyword) {
     state.search.elapsed = (Date.now() - state.search.startedAt) / 1000
     paintSearch(true)
   })
+}
+
+function activeSourceSignature() {
+  return activeSources(enabledSources()).map(source => source.id).join('|')
 }
 
 let paintFrame = 0
@@ -251,7 +259,9 @@ function renderSearchStatus() {
     : ''
 
   if (!total) {
-    status.innerHTML = '没有启用的片源，去 <a href="#/sources" style="color:var(--accent)">片源管理</a> 打开几个'
+    status.innerHTML = state.activeSourceGroupId === 'all'
+      ? '没有启用的片源，去 <a href="#/sources" style="color:var(--accent)">片源管理</a> 打开几个'
+      : '当前接口组没有启用的片源，去 <a href="#/sources" style="color:var(--accent)">设置 → 常用接口分组</a> 调整成员或启用状态'
     return
   }
 
@@ -267,7 +277,7 @@ function renderSearchStatus() {
 function renderDots() {
   const box = document.getElementById('sourceDots')
   if (!box || !state.search) return
-  const sources = enabledSources()
+  const sources = activeSources(enabledSources())
   // 只在片源列表变化时重建节点，其余情况原地改状态，避免整排点反复闪动
   const signature = sources.map(source => source.id).join('|')
   if (box.dataset.signature !== signature) {

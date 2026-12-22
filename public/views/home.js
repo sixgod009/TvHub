@@ -1,8 +1,9 @@
 // 首页（TMDB banner + 精选 + 继续观看 + 分类/排行网格）。
 import { state } from '../lib/store.js'
+import { activeSourceGroup, activeSources, setActiveSourceGroup } from '../lib/source-groups.js'
 import { app, setTitle, showToast } from '../lib/ui.js'
 import { esc, escAttr, firstChar, timeAgo } from '../lib/text.js'
-import { getJSON, imageUrl } from '../lib/api.js'
+import { enabledSources, getJSON, imageUrl } from '../lib/api.js'
 import { fetchBrowsePage, browseCard, browseKey, openBrowseCard } from '../lib/catalog.js'
 import { CATEGORIES, categoryForBoard } from '../lib/categories.js'
 import { openTitle, resumeMeta } from '../lib/nav.js'
@@ -168,6 +169,12 @@ function renderHome() {
       </div>
       <div class="home-resume" id="homeResume" hidden></div>
       <div class="home-library" id="homeLibrary">
+        <label class="home-source-group">首页接口组
+          <select id="homeSourceGroup" aria-label="选择首页搜索和片库接口组">
+            <option value="all"${state.activeSourceGroupId === 'all' ? ' selected' : ''}>全部已启用接口</option>
+            ${state.sourceGroups.map(group => `<option value="${escAttr(group.id)}"${state.activeSourceGroupId === group.id ? ' selected' : ''}>${esc(group.name)}</option>`).join('')}
+          </select>
+        </label>
         <div class="browse-tabs" id="homeTabs" role="tablist" aria-label="分类与排行" data-nav="row">
           ${CATEGORIES.map((category, index) => `<button type="button" class="browse-tab${index === 0 ? ' is-active' : ''}" role="tab" aria-selected="${index === 0}" data-category="${category.id}">${esc(category.title)}</button>`).join('')}
           <span class="tab-sep" aria-hidden="true"></span>
@@ -286,6 +293,16 @@ function bindHomeLibrary(myToken) {
   const grid = document.getElementById('homeGrid')
   if (!tabs || !grid) return
 
+  document.getElementById('homeSourceGroup')?.addEventListener('change', event => {
+    setActiveSourceGroup(event.target.value)
+    homeCategoryCache.clear()
+    homeBoardCache.clear()
+    loadHomeFeatured(myToken)
+    const board = tabs.querySelector('[data-board].is-active')
+    if (board) switchHomeBoard(board.dataset.board, myToken)
+    else switchHomeCategory(activeHomeCategory() || CATEGORIES[0].id, myToken)
+  })
+
   tabs.addEventListener('click', event => {
     const boardTab = event.target.closest('[data-board]')
     if (boardTab) {
@@ -346,6 +363,11 @@ function activeHomeCategory() {
   return document.querySelector('#homeTabs [data-category].is-active')?.dataset.category || ''
 }
 
+function homeCacheKey(kind, value) {
+  const sourceIds = activeSources(enabledSources()).map(source => source.id).join('|')
+  return `${sourceIds}::${kind}:${value}`
+}
+
 // 分类 tab 和排行 tab 共用一个选中态：同一时间只有一组生效
 function setHomeTabActive(kind, value) {
   const tabs = document.getElementById('homeTabs')
@@ -395,10 +417,11 @@ function switchHomeCategory(categoryId, myToken) {
   }
   const token = ++homeCategoryToken
 
-  let entry = homeCategoryCache.get(category.id)
+  const cacheKey = homeCacheKey('category', category.id)
+  let entry = homeCategoryCache.get(cacheKey)
   if (!entry) {
     entry = { items: [], page: 0, hasMore: true, loading: false, seen: new Set() }
-    homeCategoryCache.set(category.id, entry)
+    homeCategoryCache.set(cacheKey, entry)
   }
 
   const fresh = () => {
@@ -530,7 +553,8 @@ function switchHomeBoard(boardId, myToken) {
     restoreSkeletonFocus(grid, focusIndex)
   }
 
-  const cached = homeBoardCache.get(boardId)
+  const boardCacheKey = homeCacheKey('board', boardId)
+  const cached = homeBoardCache.get(boardCacheKey)
   if (cached) {
     renderItems(cached.items)
     return
@@ -542,17 +566,19 @@ function switchHomeBoard(boardId, myToken) {
   ;(async () => {
     let items = []
     if (!shell.available) {
-      try {
-        const data = await getJSON('/api/board?board=' + encodeURIComponent(boardId) + '&page=1&size=60')
-        items = Array.isArray(data.items) ? data.items : []
-      } catch {}
+      if (!activeSourceGroup()) {
+        try {
+          const data = await getJSON('/api/board?board=' + encodeURIComponent(boardId) + '&page=1&size=60')
+          items = Array.isArray(data.items) ? data.items : []
+        } catch {}
+      }
     }
     if (!items.length) {
       const data = await fetchBrowseFallback(category.id)
       items = localCardItems(data.items, 60)
     }
     if (!fresh()) return
-    homeBoardCache.set(boardId, { items })
+    homeBoardCache.set(boardCacheKey, { items })
     renderItems(items)
   })().catch(error => {
     if (!fresh()) return
@@ -602,24 +628,27 @@ function localCardItems(items, limit) {
 
 async function loadHomeFeatured(myToken) {
   let picked = []
+  const groupId = state.activeSourceGroupId
+  const fresh = () => myToken === homeToken && groupId === state.activeSourceGroupId
+  const scopedToGroup = !!activeSourceGroup()
   // 首屏统一用精选清单（npm run tmdb:featured 生成，逐部到片源里验证过搜得到、取得到播放线路）。
   // 线上榜单只看热度，TMDB 综艺榜上的「美国好声音」这类采集站里没有的片也会占一张 banner。
   // 电视端的清单随壳内置配置下发；网页端随 /api/config 下发。
   const direct = shell.available
-  if (!direct && !(state.config && Array.isArray(state.config.featured))) {
+  if (!scopedToGroup && !direct && !(state.config && Array.isArray(state.config.featured))) {
     try {
       const data = await getJSON('/api/config')
       if (data && Array.isArray(data.featured)) state.config = data
     } catch {}
   }
-  if (myToken !== homeToken) return
-  picked = configFeatured(direct)
+  if (!fresh()) return
+  if (!scopedToGroup) picked = configFeatured(direct)
 
   // 清单拿不到（比如线上还是旧版 Worker、没有这个字段）才退回线上榜单
-  if (!picked.length && !direct) {
+  if (!scopedToGroup && !picked.length && !direct) {
     try {
       const data = await getJSON('/api/discover')
-      if (myToken !== homeToken) return
+       if (!fresh()) return
       if (data.provider === 'tmdb') {
         for (const section of data.sections || []) {
           for (const item of section.items || []) {
@@ -633,11 +662,11 @@ async function loadHomeFeatured(myToken) {
       }
     } catch {}
   }
-  if (myToken !== homeToken) return
+  if (!fresh()) return
 
   if (!picked.length) {
     const data = await fetchBrowseFallback('movie')
-    if (myToken !== homeToken) return
+    if (!fresh()) return
     picked = localCardItems(data.items, FEATURED_LIMIT)
   }
   if (!picked.length) {
@@ -650,7 +679,7 @@ async function loadHomeFeatured(myToken) {
   if (!featured || !track || !track.isConnected) return
   const first = picked[0]
   await preloadImage(featuredImage(first, first.backdrop || first.cover))
-  if (myToken !== homeToken || !featured.isConnected) return
+  if (!fresh() || !featured.isConnected) return
 
   track.style.setProperty('--featured-cols', String(picked.length))
   track.innerHTML = picked.map((item, index) => featuredCard(item, index)).join('')
