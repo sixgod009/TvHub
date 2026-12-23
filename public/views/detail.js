@@ -445,8 +445,10 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
         </div>
       </div>
       <div class="player-hud" id="playerHud" hidden>
-        <span class="hud-clock" id="hudClock">--:--</span>
-        <span class="hud-net" id="hudNet">0 KB/s</span>
+        <span class="hud-right">
+          <span class="hud-clock" id="hudClock">--:--</span>
+          <span class="hud-net" id="hudNet">0 KB/s</span>
+        </span>
         <span class="hud-time" id="hudTime">00:00 / 00:00</span>
       </div>
       <div class="player-speed-tag" id="playerSpeedTag" hidden></div>

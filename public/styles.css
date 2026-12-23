@@ -2150,12 +2150,12 @@ body.drawer-open {
   display: none;
 }
 
-/* 播放 HUD：左上时钟、网速，右下时间轴；长按时右上角出 2× 标签 */
+/* 播放 HUD：整组贴右上角，左边是时钟 + 网速，右边是时间轴；长按时右上角出 2× 标签 */
 .player-hud {
   position: absolute;
   top: 12px;
-  left: 14px;
   right: 14px;
+  left: auto;
   z-index: 4;
   display: flex;
   align-items: center;
@@ -2179,18 +2179,35 @@ body.drawer-open {
   backdrop-filter: blur(6px);
 }
 
+/* 时钟和网速合成一块，时间轴自己一块，中间留缝 */
+.player-hud .hud-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+}
+
+.player-hud .hud-right span {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(8, 9, 12, 0.5);
+  backdrop-filter: blur(6px);
+}
+
 .hud-net {
   color: var(--accent);
 }
 
 .hud-time {
-  margin-left: auto;
+  white-space: nowrap;
 }
 
 .player-speed-tag {
   position: absolute;
-  top: 12px;
-  right: 14px;
+  top: 11px;
+  left: 14px;
   z-index: 6;
   padding: 4px 10px;
   border-radius: 999px;

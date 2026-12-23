@@ -340,10 +340,32 @@ function bindPlayerExtras({ playEpisodeAt } = {}) {
 
   // ---- 静默玩法：不碰屏幕时 HUD 淡出，一碰屏幕只露 3 秒 ----
   // 按钮已经挪到播放器下方，不受影响；但鼠标移出播放器时外力改的 opacity 会残留，这里一并清
+  // 横屏全屏看片时手机没鼠标可动，一淡出就再也点不回来，所以宽屏下 HUD 常亮
+  let hudPinned = false
+  const wideQuery = window.matchMedia ? window.matchMedia('(orientation: landscape), (min-aspect-ratio: 4/3)') : null
+  const syncPinned = () => {
+    hudPinned = wideQuery ? wideQuery.matches : window.innerWidth > window.innerHeight
+    if (hudPinned && shell) shell.classList.remove('is-idle')
+  }
+  syncPinned()
+  if (wideQuery) {
+    if (wideQuery.addEventListener) {
+      wideQuery.addEventListener('change', syncPinned)
+      cleanup.push(() => wideQuery.removeEventListener('change', syncPinned))
+    } else if (wideQuery.addListener) {
+      wideQuery.addListener(syncPinned)
+      cleanup.push(() => wideQuery.removeListener(syncPinned))
+    }
+  }
+  on(window, 'resize', syncPinned)
+  on(window, 'orientationchange', syncPinned)
+  on(document, 'fullscreenchange', syncPinned)
+
   const wake = () => {
     if (!shell) return
     shell.classList.remove('is-idle')
     clearTimeout(dockRevealTimer)
+    if (hudPinned) return
     // 面板开着或者暂停时不自动隐藏，免得用户找不到按钮
     dockRevealTimer = setTimeout(() => {
       if (!epPanel || epPanel.hidden) {

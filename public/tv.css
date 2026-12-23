@@ -675,6 +675,10 @@ html.tv .player-side-btns > * + * {
   margin-left: 0.45rem;
 }
 
+/* 电视端播放 HUD 同样贴右上角 */
+html.tv .player-hud {
+  right: 1.2rem;
+}
 /* 找源阶段沿用同一套排法，别闪回网页端的骨架版式 */
 html.tv .detail-loading .loading-back,
 html.tv .detail-loading .detail-info,
