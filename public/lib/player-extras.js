@@ -131,7 +131,9 @@ function onHoldEnd() {
 function supportsCast(video) {
   if (!video) return false
   if (video.remote && typeof video.remote.prompt === 'function') return true
-  return typeof video.webkitShowPlaybackTargetPicker === 'function'
+  if (typeof video.webkitShowPlaybackTargetPicker === 'function') return true
+  // 没有网页投屏接口时也显示按钮，点了给出系统投屏/直链复制引导
+  return true
 }
 
 function startCast(video) {
@@ -140,6 +142,11 @@ function startCast(video) {
     if (video.remote && typeof video.remote.prompt === 'function') {
       video.remote.prompt().catch(error => {
         if (error && error.name === 'NotAllowedError') return
+        // 部分手机 Chromium 的 remote.prompt 会抛 NotFound/NotSupported，此时退回引导
+        if (error && /NotFound|NotSupported|InvalidState/i.test(error.name || '')) {
+          castHint(error.name)
+          return
+        }
         castHint(error && error.message)
       })
       return
@@ -157,7 +164,12 @@ function startCast(video) {
 function castHint(detail) {
   const message = document.getElementById('playerMessage')
   if (!message) return
-  message.textContent = `这个浏览器没有网页投屏接口${detail ? '（' + detail + '）' : ''}，可长按系统投屏或直接用电视版 App 播放`
+  const video = document.getElementById('mediaVideo')
+  const current = video && Number.isFinite(video.currentTime) ? Math.floor(video.currentTime) : 0
+  const mm = String(Math.floor(current / 60)).padStart(2, '0')
+  const ss = String(current % 60).padStart(2, '0')
+  const src = video && video.currentSrc ? `\n当前地址（${mm}:${ss}）：\n${video.currentSrc}` : ''
+  message.textContent = `这个浏览器没有网页投屏接口${detail ? '（' + detail + '）' : ''}，可用系统投屏（Android 系统投屏 / 小米妙享 / 华为智屏）或把当前视频地址复制到电视上的播放器${src}`
 }
 
 // 播放器内选集面板已删掉，选集统一走详情页原有的「选集」抽屉
@@ -278,6 +290,17 @@ function bindPlayerExtras() {
         video.remote.removeEventListener('connect', onConnect)
         video.remote.removeEventListener('disconnect', onDisconnect)
       })
+      // 设备搜索是异步的，状态变化时仅反映“设备是否可用”的变化，
+      // 不再因此隐藏按钮（手机浏览器没有投屏接口时仍保留引导入口）
+      const onChange = () => {
+        if (!session || session.video !== video || !castBtn.isConnected) return
+        if (video.remote && video.remote.state === 'connected') {
+          const message = document.getElementById('playerMessage')
+          if (message) message.textContent = '已连接投屏设备'
+        }
+      }
+      video.remote.addEventListener('change', onChange)
+      cleanup.push(() => video.remote.removeEventListener('change', onChange))
     }
   }
 
