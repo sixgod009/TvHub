@@ -1069,13 +1069,14 @@ body.is-home.home-no-hero .site-header {
 }
 
 .home-source-group {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
   width: fit-content;
-  margin: 0 0 8px auto;
+  margin: 0;
   color: var(--muted);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .home-source-group select {
@@ -1086,6 +1087,46 @@ body.is-home.home-no-hero .site-header {
   background: var(--bg-soft);
   color: var(--text);
 }
+
+/* 首页接口组 + 首页接口横向排，窄屏自动换行，不再一上一下堆两行 */
+.home-source-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  margin: 0 0 10px;
+}
+
+@media (max-width: 560px) {
+  .home-source-bar {
+    justify-content: flex-start;
+  }
+  .home-source-group {
+    flex: 1 1 auto;
+  }
+  .home-source-group select {
+    max-width: none;
+    width: 100%;
+  }
+}
+
+/* 观看记录标题旁标注当前接口组 */
+.shelf-scope,
+.lib-scope {
+  margin-right: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.shelf-head .shelf-scope + .shelf-more {
+  margin-left: 0;
+}
+
 
 .source-group-select-all {
   display: inline-flex;
@@ -2198,14 +2239,58 @@ body.drawer-open {
   height: 18px;
 }
 
-.player-cast {
-  top: 12px;
-  right: 64px;
+/* 两个悬浮按钮并排收进右上角一颗胶囊里，竖屏直接整组隐藏，少压画面 */
+.player-float-dock {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.player-float-dock[hidden] {
+  display: none;
+}
+
+.player-cast,
+.player-ep-btn {
+  position: static;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: auto;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(8, 9, 12, 0.42);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  opacity: 0.82;
 }
 
 .player-ep-btn {
-  right: 14px;
-  bottom: 52px;
+  padding: 0 11px;
+}
+
+/* 播放中 3 秒没碰屏幕：按钮和 HUD 一起淡出，碰一下画面立刻回来 */
+.player-shell.is-idle .player-float-dock,
+.player-shell.is-idle .player-hud {
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+}
+
+.player-shell.is-idle .player-hud {
+  transform: none;
+}
+
+.player-hud {
+  transition: opacity 0.35s ease;
 }
 
 .player-ep-panel {
