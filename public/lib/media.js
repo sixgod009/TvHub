@@ -56,11 +56,17 @@ function lineKey(line) {
 }
 
 // 自动和手动测速都覆盖全部可试线路；播放后再靠并发控制给正片让路。
+// 首页接口多的时候线路能到十几条，不再连「已经确定能播的」一起犹豫，
+// 按播放器原来的排序（https/m3u8/集数/优先级）从高到低试，先测出能播的尽早起播。
 function lineTestTargets(lines, options = {}) {
   const active = lines[options.activeIndex]
   const tested = options.tested || {}
   const testing = options.testing || new Set()
-  const candidates = lines.slice()
+  // 排序要稳定：同分保持原顺序，避免每次刷新线路顺序乱跳
+  const candidates = lines
+    .map((line, index) => ({ line, index }))
+    .sort((a, b) => (lineScore(b.line) - lineScore(a.line)) || (a.index - b.index))
+    .map(item => item.line)
   if (active) candidates.unshift(active)
 
   const seen = new Set()

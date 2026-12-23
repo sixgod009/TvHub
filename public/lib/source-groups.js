@@ -1,7 +1,15 @@
 // 用户自定义接口组：组成员按 source id 保存，当前选组跨刷新保留。
 import { state, STORAGE, readJSON, writeJSON } from './store.js'
 
-export { activeSourceGroup, activeSourceGroupName, activeSources, setActiveSourceGroup, persistSourceGroups }
+export {
+  activeSourceGroup,
+  activeSourceGroupId,
+  activeSourceGroupName,
+  activeSources,
+  recordInActiveGroup,
+  setActiveSourceGroup,
+  persistSourceGroups
+}
 
 const ALL_GROUP_ID = 'all'
 
@@ -37,6 +45,11 @@ function activeSourceGroupName() {
   return group ? group.name : '全部已启用接口'
 }
 
+function activeSourceGroupId() {
+  const group = activeSourceGroup()
+  return group ? group.id : ALL_GROUP_ID
+}
+
 function activeSources(sources = state.sources) {
   const group = activeSourceGroup()
   const enabled = sources.filter(source => source.enabled !== false)
@@ -50,4 +63,17 @@ function setActiveSourceGroup(id) {
     : ALL_GROUP_ID
   writeJSON(STORAGE.activeSourceGroup, state.activeSourceGroupId)
   return state.activeSourceGroupId
+}
+
+// 观看记录跟着分组走：没选分组时全显示；选了分组只显示来自该组接口的记录。
+// 旧记录没有 groupIds 字段，按当时记录的接口 id 现算一次，不会因为升级就全部消失。
+function recordInActiveGroup(record) {
+  const group = activeSourceGroup()
+  if (!record || !group) return !!record
+  const ids = Array.isArray(record.groupIds) && record.groupIds.length
+    ? record.groupIds.map(String)
+    : (record.sourceId ? [String(record.sourceId)] : [])
+  if (ids.includes(group.id)) return true
+  if (record.sourceId && group.sourceIds.includes(String(record.sourceId))) return true
+  return ids.some(id => group.sourceIds.includes(id))
 }
