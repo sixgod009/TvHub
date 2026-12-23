@@ -864,6 +864,7 @@ body.is-home.home-no-hero .site-header {
 .home-hero {
   position: relative;
   min-height: 100vh;
+  min-height: 100svh;
   overflow: hidden;
   border-radius: 0;
   background: #0b0d12;
@@ -4322,6 +4323,19 @@ html:not(.tv) .source-list.is-scroll {
   .home-hero {
     min-height: 100vh;
     min-height: 100svh;
+  }
+  .home-hero-art {
+    background-position: center 20%;
+    background-size: cover;
+  }
+  .home-hero-copy {
+    left: 16px;
+    right: 16px;
+    bottom: clamp(140px, 22vh, 220px);
+    max-width: none;
+  }
+  .home-hero-title {
+    font-size: clamp(24px, 7vw, 34px);
   }
   .home-featured-track {
     grid-template-columns: none;
