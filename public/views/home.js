@@ -1,6 +1,6 @@
 // 首页（TMDB banner + 精选 + 继续观看 + 分类/排行网格）。
 import { state } from '../lib/store.js'
-import { activeSourceGroup, activeSources, setActiveSourceGroup } from '../lib/source-groups.js'
+import { activeSourceGroup, activeSourceGroupId, activeSourceGroupName, activeSources, recordInActiveGroup, setActiveSourceGroup } from '../lib/source-groups.js'
 import { app, setTitle, showToast } from '../lib/ui.js'
 import { esc, escAttr, firstChar, timeAgo } from '../lib/text.js'
 import { enabledSources, getJSON, imageUrl } from '../lib/api.js'
@@ -171,18 +171,20 @@ function renderHome() {
       </div>
       <div class="home-resume" id="homeResume" hidden></div>
       <div class="home-library" id="homeLibrary">
-        <label class="home-source-group">首页接口组
-          <select id="homeSourceGroup" aria-label="选择首页搜索和片库接口组">
-            <option value="all"${state.activeSourceGroupId === 'all' ? ' selected' : ''}>全部已启用接口</option>
-            ${state.sourceGroups.map(group => `<option value="${escAttr(group.id)}"${state.activeSourceGroupId === group.id ? ' selected' : ''}>${esc(group.name)}</option>`).join('')}
-          </select>
-        </label>
-        <label class="home-source-group">首页接口
-          <select id="homeSourceMode" aria-label="按分组汇总或选择单个接口">
-            <option value="">按分组汇总</option>
-            ${activeSources(enabledSources()).map(source => `<option value="${escAttr(source.id)}"${homeSourceId === source.id ? ' selected' : ''}>${esc(source.name)} · 单接口分类</option>`).join('')}
-          </select>
-        </label>
+        <div class="home-source-bar" id="homeSourceBar">
+          <label class="home-source-group">首页接口组
+            <select id="homeSourceGroup" aria-label="选择首页搜索和片库接口组">
+              <option value="all"${state.activeSourceGroupId === 'all' ? ' selected' : ''}>全部已启用接口</option>
+              ${state.sourceGroups.map(group => `<option value="${escAttr(group.id)}"${state.activeSourceGroupId === group.id ? ' selected' : ''}>${esc(group.name)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="home-source-group">首页接口
+            <select id="homeSourceMode" aria-label="按分组汇总或选择单个接口">
+              <option value="">按分组汇总</option>
+              ${activeSources(enabledSources()).map(source => `<option value="${escAttr(source.id)}"${homeSourceId === source.id ? ' selected' : ''}>${esc(source.name)} · 单接口分类</option>`).join('')}
+            </select>
+          </label>
+        </div>
         <div class="browse-tabs" id="homeTabs" role="tablist" aria-label="分类与排行" data-nav="row">
           ${CATEGORIES.map((category, index) => `<button type="button" class="browse-tab${index === 0 ? ' is-active' : ''}" role="tab" aria-selected="${index === 0}" data-category="${category.id}">${esc(category.title)}</button>`).join('')}
           <span class="tab-sep" aria-hidden="true"></span>
@@ -208,7 +210,10 @@ let homeResumeFit = null
 let homeResumeStamp = ''
 
 function watchStamp() {
-  return JSON.stringify(state.watch.map(record => record && [record.key, record.episodeName, Math.round((record.progress || 0) * 20)]))
+  return JSON.stringify([
+    activeSourceGroupId(),
+    state.watch.map(record => record && [record.key, record.episodeName, Math.round((record.progress || 0) * 20)])
+  ])
 }
 
 function renderResumeShelf() {
@@ -218,7 +223,12 @@ function renderResumeShelf() {
     window.removeEventListener('resize', homeResumeFit)
     homeResumeFit = null
   }
-  const watch = (state.watch || []).filter(record => record && record.title).slice(0, 12)
+  // 观看记录跟着接口组走：选了分组只铺该组的记录，切组后这一行自动换成新组的内容
+  const group = activeSourceGroup()
+  const watch = (state.watch || [])
+    .map((record, index) => ({ record, index }))
+    .filter(item => item.record && item.record.title && recordInActiveGroup(item.record))
+    .slice(0, 12)
   homeResumeStamp = watchStamp()
   if (!watch.length) {
     box.hidden = true
@@ -230,10 +240,11 @@ function renderResumeShelf() {
     <section class="shelf resume-shelf">
       <div class="shelf-head">
         <h2>观看记录</h2>
+        <span class="shelf-scope">${esc(group ? activeSourceGroupName() : '全部接口')}</span>
         <a class="shelf-more" href="#/library">更多</a>
       </div>
       <div class="board-grid home-grid resume-grid" data-nav="grid">
-        ${watch.map(resumeCard).join('')}
+        ${watch.map(item => resumeCard(item.record, item.index)).join('')}
       </div>
     </section>
   `
@@ -308,6 +319,7 @@ function bindHomeLibrary(myToken) {
     homeSourceId = ''
     const mode = document.getElementById('homeSourceMode')
     if (mode) mode.innerHTML = `<option value="">按分组汇总</option>${activeSources(enabledSources()).map(source => `<option value="${escAttr(source.id)}">${esc(source.name)} · 单接口分类</option>`).join('')}`
+    renderResumeShelf()
     void setHomeSourceMode('', myToken)
     loadHomeFeatured(myToken)
   })

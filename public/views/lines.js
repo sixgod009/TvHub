@@ -175,7 +175,7 @@ function mergeLines(fresh) {
   renderEpisodes()
   updateOverlayLabel()
   renderAltSources(state.group)
-  scheduleLineTests()
+scheduleLineTests(180)
 
   // 线路已经确定是 m3u8 后，趁用户看图的时间把 hls.js 预热好，别让它挤进点击播放的关键路径
   if (added.some(line => mediaKind((line.episodes[0] && line.episodes[0].url) || '') === 'm3u8')) warmHls()
@@ -234,7 +234,57 @@ function seedResumeLine(meta) {
   return index
 }
 
+// 试播结果跨详情页缓存一小时：同一部片、同一个接口的线路地址基本不变，
+// 重新进来时直接用上次的结论排序和起播，不再让用户对着十几条线路的转圈干等。
+// 存 localStorage 是为了刷新页面也还在；只存结论（能否播放/耗时/清晰度），不存播放位置。
+const TEST_CACHE_KEY = 'tvhub:line-tests:v1'
+const TEST_CACHE_MS = 60 * 60 * 1000
+const TEST_CACHE_MAX = 400
+
+function loadTestCache() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TEST_CACHE_KEY) || '{}')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveTestCache(cache) {
+  try {
+    const now = Date.now()
+    const entries = Object.entries(cache)
+      .filter(([, value]) => value && value.at && now - value.at < TEST_CACHE_MS)
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, TEST_CACHE_MAX)
+    localStorage.setItem(TEST_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)))
+  } catch {}
+}
+
+let lineTestCache = loadTestCache()
 let testTimer = null
+const WORKERS_BEFORE_PLAY = 3
+
+// 把缓存命中的结果并进本页 state.tests：命中过的线路不用再排队试播
+function primeTestsFromCache(urls) {
+  const now = Date.now()
+  let hit = false
+  for (const url of urls) {
+    if (Object.prototype.hasOwnProperty.call(state.tests, url)) continue
+    const cached = lineTestCache[url]
+    if (cached && cached.at && now - cached.at < TEST_CACHE_MS) {
+      state.tests[url] = { ...cached, at: now }
+      hit = true
+    }
+  }
+  return hit
+}
+
+function rememberTest(url, test) {
+  if (!url || !test) return
+  lineTestCache[url] = test
+  saveTestCache(lineTestCache)
+}
 
 // 线路陆续回来时先让详情请求和 hls.js 下载占住连接，试播晚半秒再统一排队
 function scheduleLineTests(delay = 500) {
@@ -248,14 +298,34 @@ function scheduleLineTests(delay = 500) {
 async function testLines() {
   stopMediaTests()
   const token = state.testToken
+  // 先把能记住的结论用上：命中缓存的线路立刻有「可播放 · xx ms」，也就不用再排队测
+  const allUrls = state.lines
+    .map(line => line.episodes && line.episodes[0] && line.episodes[0].url)
+    .filter(Boolean)
+  const cacheHit = primeTestsFromCache(allUrls)
   const targets = lineTestTargets(state.lines, {
     activeIndex: state.lineIndex,
     tested: state.tests,
     testing: state.testing
   })
+  if (cacheHit) {
+    // 缓存里已经有能播的线路时，别等试播：直接按结果排好序，起播现在就做
+    sortLinesByTest()
+    refreshLineViews()
+    settleBestLine()
+    // 缓存里已经有能播的线路：这一轮不用再排队试播，用户现在就在看片了
+    const playable = state.lines.some(line => {
+      const test = lineTest(line)
+      return !!test && test.ok
+    })
+    if (playable) {
+      state.lineTesting = false
+      refreshLineViews()
+      return
+    }
+  }
   if (!targets.length) {
     state.lineTesting = false
-    sortLinesByTest()
     refreshLineViews()
     settleBestLine()
     return
@@ -265,9 +335,11 @@ async function testLines() {
   for (const target of targets) state.testing.add(target.url)
   refreshLineViews()
 
-  // 播放前 2 条并发；播放后只留 1 条继续测，给正片让带宽
+  // 播放前最多 3 条并发（线路少就按线路数开），十几条线路两三轮就能挑出能播的；
+  // 播放起来后只留 1 条继续测，给正片让带宽
   const queue = targets.slice()
-  await Promise.all(Array.from({ length: Math.min(2, queue.length) }, async (_, workerIndex) => {
+  const workers = Math.min(WORKERS_BEFORE_PLAY, queue.length)
+  await Promise.all(Array.from({ length: workers }, async (_, workerIndex) => {
     while (queue.length) {
       if (token !== state.testToken) return
       if (workerIndex > 0 && state.player.playing) return
@@ -321,6 +393,7 @@ async function runLineTest(target, token) {
       height: Number(result.height) || 0,
       at: Date.now()
     }
+    rememberTest(target.url, state.tests[target.url])
   } catch (error) {
     if (token !== state.testToken) return
     state.tests[target.url] = {
@@ -331,6 +404,8 @@ async function runLineTest(target, token) {
       reason: (error && error.message) || '无法播放',
       at: Date.now()
     }
+    // 超时（soft）只是这次没测出来，别写进缓存，下次继续给它机会
+    if (!state.tests[target.url].soft) rememberTest(target.url, state.tests[target.url])
   }
 }
 

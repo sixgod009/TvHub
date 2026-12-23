@@ -9,8 +9,10 @@ export { stopMediaTests, registerMediaTest, probeMedia, clearMediaTests }
 const activeMediaTests = new Set()
 
 // 试播只负责排个大概：慢和「探测失败」要分开，超时不能当成不能播
-const PROBE_IDLE_MS = 12000
-const PROBE_BUDGET_MS = 24000
+// 用户要的是「别干等」：正常线路首片 1~2 秒就回来了，慢线路多给的时间拿来等它不如直接切别的线路。
+// 空闲 6 秒、总预算 10 秒，慢的直接标「未确认」，用户想点还能点开。
+const PROBE_IDLE_MS = 6000
+const PROBE_BUDGET_MS = 10000
 
 function softError(message) {
   const error = new Error(message)
@@ -76,11 +78,11 @@ function testHlsPlayback(Hls, url, token, sourceId, options = {}) {
     const hls = new Hls({
       enableWorker: true,
       lowLatencyMode: false,
-      manifestLoadingTimeOut: 8000,
+      manifestLoadingTimeOut: 5000,
       manifestLoadingMaxRetry: 0,
-      levelLoadingTimeOut: 8000,
+      levelLoadingTimeOut: 5000,
       levelLoadingMaxRetry: 1,
-      fragLoadingTimeOut: 12000,
+      fragLoadingTimeOut: 6000,
       fragLoadingMaxRetry: 1,
       maxBufferLength: 4,
       maxMaxBufferLength: 8
@@ -147,7 +149,7 @@ function testNativeVideo(src, token, fallbackSrc) {
     const started = performance.now()
     let settled = false
     let retried = !fallbackSrc || fallbackSrc === src
-    const timer = setTimeout(() => finish(softError('试播超时')), 15000)
+    const timer = setTimeout(() => finish(softError('试播超时')), PROBE_BUDGET_MS)
     const finish = (error, data) => {
       if (settled) return
       settled = true

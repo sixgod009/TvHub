@@ -12,6 +12,7 @@ import { renderAltSources, updateOverlayLabel, playbackStarted, updatePlayerStag
 import { clearMediaTests } from './media-test.js'
 import { openTvStage, closeTvStage, dismissTvStageSoon } from './tv-stage.js'
 import { noteHlsFragment } from '../lib/player-extras.js'
+import { activeSourceGroupId } from '../lib/source-groups.js'
 
 export {
   renderEpisodes,
@@ -624,8 +625,16 @@ function saveWatch(episode) {
   const existing = state.watch.find(record => record.key === key)
   const entry = group.sources.find(item => item.source.id === line.sourceId)
   const source = state.sources.find(item => item.id === line.sourceId) || (entry && entry.source)
+  // 记录下当前接口组：首页观看记录按组过滤，切到别的组就不显示这条
+  const groupIds = new Set(Array.isArray(existing && existing.groupIds) ? existing.groupIds.map(String) : [])
+  groupIds.add(activeSourceGroupId())
+  // 记录来自组内接口时，把该组也记上，之后切成这个组仍然看得到
+  for (const item of state.sourceGroups || []) {
+    if (Array.isArray(item.sourceIds) && item.sourceIds.includes(String(line.sourceId))) groupIds.add(item.id)
+  }
   const record = {
     key,
+    groupIds: Array.from(groupIds),
     title: group.title,
     year: group.year,
     poster: group.poster,

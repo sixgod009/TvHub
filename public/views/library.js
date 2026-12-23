@@ -5,6 +5,7 @@ import { esc, escAttr, firstChar, timeAgo } from '../lib/text.js'
 import { imageUrl } from '../lib/api.js'
 import { openTitle, resumeMeta } from '../lib/nav.js'
 import { onShellEvent } from '../lib/shell.js'
+import { activeSourceGroup, activeSourceGroupId, activeSourceGroupName, recordInActiveGroup } from '../lib/source-groups.js'
 
 export { renderLibrary }
 
@@ -13,6 +14,7 @@ let libraryStamp = ''
 
 function libraryContent() {
   return JSON.stringify([
+    activeSourceGroupId(),
     state.favorites.map(record => record && record.key),
     state.watch.map(record => record && [record.key, record.episodeName, Math.round((record.progress || 0) * 20)])
   ])
@@ -27,7 +29,11 @@ onShellEvent(event => {
 
 function renderLibrary() {
   setTitle('我的片匣')
-  const watch = state.watch.slice()
+  // 观看记录和首页同口径：选了接口组就只列该组的记录，切组后片匣内容跟着换
+  const group = activeSourceGroup()
+  const watch = state.watch
+    .map((record, index) => ({ record, index }))
+    .filter(item => item.record && recordInActiveGroup(item.record))
   const favorites = state.favorites.slice()
   libraryStamp = libraryContent()
 
@@ -46,11 +52,12 @@ function renderLibrary() {
       <section class="lib-block">
         <div class="lib-block-head">
           <h2>观看记录</h2>
+          ${group ? `<span class="lib-scope">${esc(activeSourceGroupName())}</span>` : ''}
           ${watch.length ? `<span class="lib-count">${watch.length} 部</span>` : ''}
         </div>
         ${watch.length
-          ? `<div class="board-grid home-grid lib-grid" id="watchGrid" data-nav="grid">${watch.map(watchCard).join('')}</div>`
-          : '<div class="empty"><p>还没有观看记录。</p></div>'}
+          ? `<div class="board-grid home-grid lib-grid" id="watchGrid" data-nav="grid">${watch.map(item => watchCard(item.record, item.index)).join('')}</div>`
+          : `<div class="empty"><p>${group ? `「${esc(activeSourceGroupName())}」里还没有观看记录。` : '还没有观看记录。'}</p></div>`}
       </section>
     </section>
   `

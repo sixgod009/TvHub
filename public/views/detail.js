@@ -450,8 +450,10 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
         <span class="hud-time" id="hudTime">00:00 / 00:00</span>
       </div>
       <div class="player-speed-tag" id="playerSpeedTag" hidden></div>
-      <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
-      <button type="button" class="float-btn player-ep-btn" id="playerEpBtn" hidden aria-expanded="false" aria-controls="playerEpPanel">选集</button>
+      <div class="player-float-dock" id="playerFloatDock">
+        <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
+        <button type="button" class="float-btn player-ep-btn" id="playerEpBtn" hidden aria-expanded="false" aria-controls="playerEpPanel" title="选集">选集</button>
+      </div>
       <div class="player-ep-panel" id="playerEpPanel" hidden role="dialog" aria-label="选集">
         <div class="ep-panel-head"><b id="epPanelTitle">选集</b><button type="button" class="btn btn-small btn-ghost" id="epPanelClose">关闭</button></div>
         <div class="ep-panel-grid" id="epPanelGrid"></div>
