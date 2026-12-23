@@ -41,7 +41,9 @@ function flashRate(video, text) {
 
 function formatSpeed(bytes) {
   if (!bytes || bytes < 0) return '0 KB/s'
-  const kb = bytes / 1024
+  const MAX_BYTES_PER_SEC = 125 * 1024 * 1024
+  const clamped = Math.min(bytes, MAX_BYTES_PER_SEC)
+  const kb = clamped / 1024
   if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB/s`
   return `${(kb / 1024).toFixed(2)} MB/s`
 }
@@ -67,11 +69,11 @@ function noteHlsFragment(data) {
   const bytes = stats.loaded || stats.total || 0
   const start = stats.loading && stats.loading.first
   const end = stats.loading && stats.loading.end
-  const seconds = start && end ? (end - start) / 1000 : 0
-  if (!bytes || seconds <= 0) return
+  const seconds = start && end && end > start ? (end - start) / 1000 : 0
+  if (!bytes || seconds < 0.05) return
   const rate = (bytes * 8) / seconds
-  // 平滑一下：单个分片抖动大，直接显示会一直跳
-  state.player.bitrate = state.player.bitrate ? state.player.bitrate * 0.6 + rate * 0.4 : rate
+  if (!Number.isFinite(rate) || rate <= 0 || rate > 5e8) return
+  state.player.bitrate = state.player.bitrate ? state.player.bitrate * 0.85 + rate * 0.15 : rate
 }
 
 function releasePlayerExtras() {
@@ -215,7 +217,7 @@ function bindPlayerExtras() {
     lastBufferedEnd = Math.max(end, lastBufferedEnd)
     if (grew <= 0 || grew > 30) return
     // 缓冲进得多不代表码率高，用增长时长反推不成比例，只在 hls 没给码率时兜底估一个下限
-    if (!state.player.bitrate) state.player.bitrate = grew * 900 * 8
+    if (!state.player.bitrate) state.player.bitrate = Math.min(grew * 300000, 5e7)
   }
 
   const syncHud = () => {
@@ -223,7 +225,14 @@ function bindPlayerExtras() {
     const playing = !video.hidden && !video.paused
     hud.hidden = !(playing || (video.hidden === false && video.readyState >= 2))
     if (hud.hidden) return
-    if (hudNet) hudNet.textContent = formatSpeed(state.player.bitrate ? state.player.bitrate / 8 : 0)
+    const hls = state.player.hls
+    let bps = state.player.bitrate
+    if (hls && Number.isFinite(hls.bandwidthEstimate) && hls.bandwidthEstimate > 0 && hls.bandwidthEstimate < 5e8) {
+      // hls.js 内部 EWMA 平滑，比单分片实测稳；直接用，不和可能虚高的分片值混算
+      bps = hls.bandwidthEstimate
+      state.player.bitrate = bps
+    }
+    if (hudNet) hudNet.textContent = formatSpeed(bps ? bps / 8 : 0)
     if (hudTime) {
       const total = Number.isFinite(video.duration) ? video.duration : 0
       hudTime.textContent = `${formatClock(video.currentTime)} / ${total ? formatClock(total) : '直播'}`
