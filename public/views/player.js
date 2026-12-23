@@ -189,9 +189,6 @@ function playEpisode(lineIndex, episodeIndex, options = {}) {
   resetPlayerMedia()
   showLoading()
   setMessage('正在加载：' + episode.name)
-  // 选集面板里点完就收起；高亮在下次打开时重算
-  if (typeof state.player.closeEpisodePanel === 'function') state.player.closeEpisodePanel()
-
   saveWatch(episode)
 
   if (options.scroll && state.player.kind !== 'frame') {
@@ -227,7 +224,6 @@ function resetPlayerMedia() {
   state.player.stopEpisodeMemory = null
   // 播放 HUD 的网速来自 hls 分片回调，换片子就得清零，不然新片开头显示的还是上一部的速率
   state.player.bitrate = 0
-  if (typeof state.player.closeEpisodePanel === 'function') state.player.closeEpisodePanel()
   clearNativeState()
   if (state.player.hls) {
     try { state.player.hls.destroy() } catch {}

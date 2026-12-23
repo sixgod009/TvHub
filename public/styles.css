@@ -2256,31 +2256,26 @@ body.drawer-open {
   height: 18px;
 }
 
-/* 投屏与选集离开画面，挪到播放器下方那排按钮里，压在「上一集」左边 */
-.player-side-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: 2px;
-}
-
-.player-bar .player-cast,
-.player-bar .player-ep-btn {
+/* 投屏按钮离开画面，挪到播放器下方那排按钮里，压在「上一集」左边，尺寸跟旁边的小按钮对齐 */
+.player-bar .player-cast {
   position: static;
   top: auto;
   right: auto;
   bottom: auto;
   left: auto;
   z-index: auto;
-  min-width: 34px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 8px;
+  gap: 0;
+  min-width: 0;
+  height: auto;
+  padding: 6px 11px;
+  border-radius: 9px;
   font-size: 11px;
+  line-height: 1.2;
 }
 
-.player-bar .player-ep-btn {
-  padding: 0 11px;
+.player-bar .player-cast svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* 播放中 3 秒没碰屏幕：HUD 淡出，碰一下画面立刻回来 */
@@ -2291,41 +2286,6 @@ body.drawer-open {
 
 .player-hud {
   transition: opacity 0.35s ease;
-}
-
-.player-ep-panel {
-  position: absolute;
-  right: 12px;
-  bottom: 94px;
-  left: 12px;
-  z-index: 7;
-  max-height: 62%;
-  padding: 12px;
-  overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(10, 11, 16, 0.97);
-  backdrop-filter: blur(12px);
-}
-
-.player-ep-panel[hidden] {
-  display: none;
-}
-
-.ep-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.ep-panel-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
-  gap: 7px;
 }
 
 /* 长按拖动进度条会把画面选中变蓝，按住时禁用选择更贴近原生播放器手感 */

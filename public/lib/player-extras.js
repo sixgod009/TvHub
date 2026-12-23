@@ -1,9 +1,8 @@
 // 播放器增强：长按 2 倍速、投屏、播放中显示网速与时钟、播放器内选集面板。
 // 只在详情页对 #mediaVideo 生效；电视壳（原生 ExoPlayer）不走这里。
 import { state } from './store.js'
-import { esc, escAttr, episodeNumber } from './text.js'
 
-export { HOLD_RATE, bindPlayerExtras, releasePlayerExtras, noteHlsFragment, renderPanelEpisodes }
+export { HOLD_RATE, bindPlayerExtras, releasePlayerExtras, noteHlsFragment }
 
 // 长按多久生效：再短就变成误触，再长用户会以为没反应
 const HOLD_RATE = 2
@@ -159,31 +158,8 @@ function castHint(detail) {
   message.textContent = `这个浏览器没有网页投屏接口${detail ? '（' + detail + '）' : ''}，可长按系统投屏或直接用电视版 App 播放`
 }
 
-function renderPanelEpisodes() {
-  const grid = document.getElementById('epPanelGrid')
-  const title = document.getElementById('epPanelTitle')
-  const line = state.lines[state.lineIndex]
-  if (!grid || !line) return
-  if (title) title.textContent = `${line.lineName || '当前线路'} · 共 ${line.episodes.length} 集`
-  const indices = line.episodes.map((_, index) => index)
-  if (state.episodeOrder === 'desc') indices.reverse()
-  grid.innerHTML = indices.map(index => {
-    const episode = line.episodes[index]
-    const number = episodeNumber(episode.name)
-    const label = number != null ? String(number).padStart(2, '0') : esc(episode.name)
-    const active = index === state.episodeIndex
-    return `<button type="button" class="ep-btn${active ? ' active' : ''}" data-panel-ep="${index}" title="${escAttr(episode.name)}">${label}</button>`
-  }).join('')
-  const active = grid.querySelector('.ep-btn.active')
-  if (active) {
-    const box = grid.getBoundingClientRect()
-    const rect = active.getBoundingClientRect()
-    if (rect.top < box.top || rect.bottom > box.bottom) active.scrollIntoView({ block: 'nearest' })
-  }
-}
-
-// playEpisodeAt：由 detail.js 传进来，面板点集后用同一个播放入口，保持换源、试播、记忆一致
-function bindPlayerExtras({ playEpisodeAt } = {}) {
+// 播放器内选集面板已删掉，选集统一走详情页原有的「选集」抽屉
+function bindPlayerExtras() {
   releasePlayerExtras()
   const shell = document.getElementById('playerShell')
   const video = document.getElementById('mediaVideo')
@@ -296,48 +272,6 @@ function bindPlayerExtras({ playEpisodeAt } = {}) {
     }
   }
 
-  // ---- 播放器内选集 ----
-  const epBtn = document.getElementById('playerEpBtn')
-  const epPanel = document.getElementById('playerEpPanel')
-  const epGrid = document.getElementById('epPanelGrid')
-  const epClose = document.getElementById('epPanelClose')
-
-  const closePanel = () => {
-    if (epPanel) epPanel.hidden = true
-    if (epBtn) epBtn.setAttribute('aria-expanded', 'false')
-  }
-  const togglePanel = () => {
-    if (!epPanel) return
-    const open = epPanel.hidden
-    if (open) renderPanelEpisodes()
-    epPanel.hidden = !open
-    if (epBtn) epBtn.setAttribute('aria-expanded', String(open))
-  }
-
-  if (epBtn) {
-    on(epBtn, 'click', togglePanel)
-    epBtn.hidden = false
-  }
-  if (epClose) on(epClose, 'click', closePanel)
-  if (epGrid) {
-    on(epGrid, 'click', event => {
-      const button = event.target.closest('[data-panel-ep]')
-      if (!button) return
-      const index = Number(button.dataset.panelEp)
-      if (!Number.isFinite(index)) return
-      closePanel()
-      if (typeof playEpisodeAt === 'function') playEpisodeAt(state.lineIndex, index)
-    })
-  }
-  // 点面板外面就收起，省得挡住画面
-  on(document, 'pointerdown', event => {
-    if (!epPanel || epPanel.hidden) return
-    if (epPanel.contains(event.target) || (epBtn && epBtn.contains(event.target))) return
-    closePanel()
-  })
-  // 换集后刷新面板里的高亮
-  state.player.closeEpisodePanel = closePanel
-
   // ---- 静默玩法：不碰屏幕时 HUD 淡出，一碰屏幕只露 3 秒 ----
   // 按钮已经挪到播放器下方，不受影响；但鼠标移出播放器时外力改的 opacity 会残留，这里一并清
   // 横屏全屏看片时手机没鼠标可动，一淡出就再也点不回来，所以宽屏下 HUD 常亮
@@ -366,11 +300,9 @@ function bindPlayerExtras({ playEpisodeAt } = {}) {
     shell.classList.remove('is-idle')
     clearTimeout(dockRevealTimer)
     if (hudPinned) return
-    // 面板开着或者暂停时不自动隐藏，免得用户找不到按钮
+    // 暂停时不自动隐藏，免得用户找不到控件
     dockRevealTimer = setTimeout(() => {
-      if (!epPanel || epPanel.hidden) {
-        if (!video.paused) shell.classList.add('is-idle')
-      }
+      if (!video.paused) shell.classList.add('is-idle')
     }, 3000)
   }
   on(shell, 'pointermove', wake)

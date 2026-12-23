@@ -670,11 +670,6 @@ html.tv .detail-stage .player-bar {
   justify-content: flex-end;
 }
 
-/* 老内核没有 flex gap，播放条里投屏/选集两颗也要自己撑间距 */
-html.tv .player-side-btns > * + * {
-  margin-left: 0.45rem;
-}
-
 /* 电视端播放 HUD 同样贴右上角 */
 html.tv .player-hud {
   right: 1.2rem;

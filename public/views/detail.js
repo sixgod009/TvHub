@@ -452,10 +452,6 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
         <span class="hud-time" id="hudTime">00:00 / 00:00</span>
       </div>
       <div class="player-speed-tag" id="playerSpeedTag" hidden></div>
-      <div class="player-ep-panel" id="playerEpPanel" hidden role="dialog" aria-label="选集">
-        <div class="ep-panel-head"><b id="epPanelTitle">选集</b><button type="button" class="btn btn-small btn-ghost" id="epPanelClose">关闭</button></div>
-        <div class="ep-panel-grid" id="epPanelGrid"></div>
-      </div>
       <div class="player-message" id="playerMessage"></div>
       <div class="player-stage" id="playerStage" hidden><i></i><span id="playerStageText"></span></div>
       <div class="player-loading" id="playerLoading" hidden><span class="spinner"></span></div>
@@ -467,10 +463,7 @@ function controlsMarkup() {
   return `
     <div class="player-bar">
       <div class="player-actions">
-        <span class="player-side-btns">
-          <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
-          <button type="button" class="float-btn player-ep-btn" id="playerEpBtn" hidden aria-expanded="false" aria-controls="playerEpPanel" title="选集">选集</button>
-        </span>
+        <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
         <button type="button" class="btn btn-small" id="prevEp">上一集</button>
         <button type="button" class="btn btn-small" id="nextEp">下一集</button>
         <button type="button" class="btn btn-small btn-ghost" id="skipBtn" aria-expanded="false" aria-controls="skipPanel">片头片尾</button>
@@ -640,7 +633,7 @@ function showDetail(group, meta, options = {}) {
   overlay.style.backgroundImage = poster ? `url("${poster}")` : ''
   overlay.addEventListener('click', playInitial)
   // 长按 2 倍速、投屏、播放 HUD、播放器内选集都挂在这儿；电视壳没有网页播放器，跳过
-  if (!tvMode) bindPlayerExtras({ playEpisodeAt: playEpisode })
+  if (!tvMode) bindPlayerExtras()
 
   document.getElementById('detailFav')?.addEventListener('click', () => toggleFavorite(group, true))
   document.getElementById('detailBack')?.addEventListener('click', () => {

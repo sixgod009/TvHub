@@ -71,7 +71,7 @@ const state = {
   currentRoute: '',
   // 电视端从卡片直接起播（没有渲染详情页）：线路放不了时在同一块舞台上换源或重试
   directPlay: false,
-  player: { token: 0, hls: null, timer: null, playing: false, kind: '', bitrate: 0, closeEpisodePanel: null, tried: new Set(), failedLines: new Set(), lastSave: 0, outroDone: false, native: false, nativeUrl: '', nativeSession: '', nativeReady: false, nativeTime: 0, nativeDuration: 0 },
+  player: { token: 0, hls: null, timer: null, playing: false, kind: '', bitrate: 0, tried: new Set(), failedLines: new Set(), lastSave: 0, outroDone: false, native: false, nativeUrl: '', nativeSession: '', nativeReady: false, nativeTime: 0, nativeDuration: 0 },
   // 设置页的批量删除是纯界面状态，不落盘
   bulkMode: false
 }
