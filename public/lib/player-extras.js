@@ -8,9 +8,6 @@ export { HOLD_RATE, bindPlayerExtras, releasePlayerExtras, noteHlsFragment, rend
 // 长按多久生效：再短就变成误触，再长用户会以为没反应
 const HOLD_RATE = 2
 const HOLD_DELAY = 300
-// 竖屏时这些按钮会压住画面，只有横屏（或宽屏）才显示
-const LANDSCAPE_QUERY = '(orientation: landscape), (min-aspect-ratio: 4/3)'
-
 let holdTimer = null
 let holdActive = false
 let holdRestore = 1
@@ -304,7 +301,6 @@ function bindPlayerExtras({ playEpisodeAt } = {}) {
   const epPanel = document.getElementById('playerEpPanel')
   const epGrid = document.getElementById('epPanelGrid')
   const epClose = document.getElementById('epPanelClose')
-  const dock = document.getElementById('playerFloatDock')
 
   const closePanel = () => {
     if (epPanel) epPanel.hidden = true
@@ -317,26 +313,6 @@ function bindPlayerExtras({ playEpisodeAt } = {}) {
     epPanel.hidden = !open
     if (epBtn) epBtn.setAttribute('aria-expanded', String(open))
   }
-
-  // ---- 悬浮按钮只在横屏（宽屏）出现，竖屏让出画面 ----
-  const mq = window.matchMedia ? window.matchMedia(LANDSCAPE_QUERY) : null
-  const applyOrientation = () => {
-    const wide = mq ? mq.matches : window.innerWidth > window.innerHeight
-    if (dock) dock.hidden = !wide
-    if (!wide) closePanel()
-  }
-  applyOrientation()
-  if (mq) {
-    if (mq.addEventListener) {
-      mq.addEventListener('change', applyOrientation)
-      cleanup.push(() => mq.removeEventListener('change', applyOrientation))
-    } else if (mq.addListener) {
-      mq.addListener(applyOrientation)
-      cleanup.push(() => mq.removeListener(applyOrientation))
-    }
-  }
-  cleanup.push(() => window.removeEventListener('orientationchange', applyOrientation))
-  on(window, 'orientationchange', applyOrientation)
 
   if (epBtn) {
     on(epBtn, 'click', togglePanel)
@@ -362,7 +338,8 @@ function bindPlayerExtras({ playEpisodeAt } = {}) {
   // 换集后刷新面板里的高亮
   state.player.closeEpisodePanel = closePanel
 
-  // ---- 静默玩法：不碰屏幕时按钮和 HUD 一起淡出，一碰屏幕只露 3 秒 ----
+  // ---- 静默玩法：不碰屏幕时 HUD 淡出，一碰屏幕只露 3 秒 ----
+  // 按钮已经挪到播放器下方，不受影响；但鼠标移出播放器时外力改的 opacity 会残留，这里一并清
   const wake = () => {
     if (!shell) return
     shell.classList.remove('is-idle')

@@ -2,7 +2,7 @@
 import { isRecord } from './text.js'
 import { groupKey } from './group.js'
 
-export { STORAGE, state, readJSON, readList, writeJSON, persistWatch, rememberKeyword, readSkip, normalizeSkipSeconds, persistSkip, findWatch }
+export { STORAGE, state, readJSON, readList, writeJSON, persistWatch, rememberKeyword, readSkip, normalizeSkipSeconds, persistSkip, findWatch, episodeTimeOf, rememberEpisodeTime, watchTimeFor }
 
 // 收藏和观看记录都只存本机，写入失败（隐私模式/超额）时静默忽略。
 export function persistFavorites() {
@@ -106,6 +106,33 @@ function writeJSON(key, value) {
 
 function persistWatch() {
   writeJSON(STORAGE.watch, state.watch.slice(0, 30))
+}
+
+// 网页视频的播放进度直接读媒体元素的 currentTime，按「地址」存一份在最前面。
+// 一条记录只留一份当前进度；网页换集、换线后地址变了，旧进度自然失效，不需要单独清理。
+function episodeTimeOf(record) {
+  if (!record) return null
+  const url = String(record.episodeUrl || '')
+  const time = Number(record.episodeTime) || 0
+  if (!url || time <= 0) return null
+  return { url, time, duration: Number(record.episodeDuration) || 0, at: Number(record.episodeTimeAt) || 0 }
+}
+
+function rememberEpisodeTime(url, time, duration) {
+  if (!url || !state.watch.length) return
+  const record = state.watch[0]
+  record.episodeUrl = String(url)
+  record.episodeTime = Math.max(0, Math.floor(Number(time) || 0))
+  record.episodeDuration = Math.max(0, Math.floor(Number(duration) || 0))
+  record.episodeTimeAt = Date.now()
+  persistWatch()
+}
+
+// 这条路是不是上次停下的那一集：地址完全一致才算，线路换了就当没看过
+function watchTimeFor(record, url) {
+  const saved = episodeTimeOf(record)
+  if (!saved || !url) return 0
+  return saved.url === String(url) ? saved.time : 0
 }
 
 // 观看记录按「片名|年份」索引，播放器、线路定位和详情遮罩共用。

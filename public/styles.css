@@ -2239,54 +2239,37 @@ body.drawer-open {
   height: 18px;
 }
 
-/* 两个悬浮按钮并排收进右上角一颗胶囊里，竖屏直接整组隐藏，少压画面 */
-.player-float-dock {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 6;
-  display: flex;
+/* 投屏与选集离开画面，挪到播放器下方那排按钮里，压在「上一集」左边 */
+.player-side-btns {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: opacity 0.35s ease, transform 0.35s ease;
+  margin-right: 2px;
 }
 
-.player-float-dock[hidden] {
-  display: none;
-}
-
-.player-cast,
-.player-ep-btn {
+.player-bar .player-cast,
+.player-bar .player-ep-btn {
   position: static;
   top: auto;
   right: auto;
   bottom: auto;
   left: auto;
   z-index: auto;
-  min-width: 30px;
-  height: 30px;
+  min-width: 34px;
+  height: 28px;
   padding: 0 9px;
-  border-color: rgba(255, 255, 255, 0.1);
-  background: rgba(8, 9, 12, 0.42);
-  color: rgba(255, 255, 255, 0.72);
+  border-radius: 8px;
   font-size: 11px;
-  opacity: 0.82;
 }
 
-.player-ep-btn {
+.player-bar .player-ep-btn {
   padding: 0 11px;
 }
 
-/* 播放中 3 秒没碰屏幕：按钮和 HUD 一起淡出，碰一下画面立刻回来 */
-.player-shell.is-idle .player-float-dock,
+/* 播放中 3 秒没碰屏幕：HUD 淡出，碰一下画面立刻回来 */
 .player-shell.is-idle .player-hud {
   opacity: 0;
-  transform: translateY(-4px);
   pointer-events: none;
-}
-
-.player-shell.is-idle .player-hud {
-  transform: none;
 }
 
 .player-hud {
@@ -2304,7 +2287,7 @@ body.drawer-open {
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(10, 11, 16, 0.94);
+  background: rgba(10, 11, 16, 0.97);
   backdrop-filter: blur(12px);
 }
 

@@ -74,6 +74,8 @@ function resumeMeta(record) {
     episodeIndex: record.episodeIndex,
     episodeName: record.episodeName,
     episodeUrl: record.episodeUrl,
+    // 本集真正的秒级进度（按播放地址存的那份），不是整部片的粗略时间
+    episodeTime: record.episodeTime || 0,
     time: record.time,
     duration: record.duration,
     progress: record.progress,

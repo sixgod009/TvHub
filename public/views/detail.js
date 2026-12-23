@@ -450,10 +450,6 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
         <span class="hud-time" id="hudTime">00:00 / 00:00</span>
       </div>
       <div class="player-speed-tag" id="playerSpeedTag" hidden></div>
-      <div class="player-float-dock" id="playerFloatDock">
-        <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
-        <button type="button" class="float-btn player-ep-btn" id="playerEpBtn" hidden aria-expanded="false" aria-controls="playerEpPanel" title="选集">选集</button>
-      </div>
       <div class="player-ep-panel" id="playerEpPanel" hidden role="dialog" aria-label="选集">
         <div class="ep-panel-head"><b id="epPanelTitle">选集</b><button type="button" class="btn btn-small btn-ghost" id="epPanelClose">关闭</button></div>
         <div class="ep-panel-grid" id="epPanelGrid"></div>
@@ -469,6 +465,10 @@ function controlsMarkup() {
   return `
     <div class="player-bar">
       <div class="player-actions">
+        <span class="player-side-btns">
+          <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
+          <button type="button" class="float-btn player-ep-btn" id="playerEpBtn" hidden aria-expanded="false" aria-controls="playerEpPanel" title="选集">选集</button>
+        </span>
         <button type="button" class="btn btn-small" id="prevEp">上一集</button>
         <button type="button" class="btn btn-small" id="nextEp">下一集</button>
         <button type="button" class="btn btn-small btn-ghost" id="skipBtn" aria-expanded="false" aria-controls="skipPanel">片头片尾</button>
@@ -1255,10 +1255,13 @@ function directTarget(lines, group, preferred) {
   if (episodeIndex < 0) episodeIndex = episodes.findIndex(episode => episode.name === record.episodeName)
   if (episodeIndex < 0) episodeIndex = Math.min(record.episodeIndex || 0, episodes.length - 1)
 
+  // 记录里这一集的播放地址和接下来要放的那一集一致，就用秒级进度；否则退回整片时间
+  const wanted = lines[lineIndex].episodes[episodeIndex]
+  const sameEpisode = wanted && record.episodeUrl && String(record.episodeUrl) === String(wanted.url)
   return {
     lineIndex,
     episodeIndex: Math.max(0, episodeIndex),
-    resumeTime: record.time || 0
+    resumeTime: (sameEpisode ? Number(record.episodeTime) || 0 : 0) || record.time || 0
   }
 }
 

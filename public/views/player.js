@@ -1,5 +1,5 @@
 // 播放器：起播、换源、选集、进度与片头片尾。
-import { state, persistWatch, persistSkip, findWatch } from '../lib/store.js'
+import { state, persistWatch, persistSkip, findWatch, watchTimeFor, rememberEpisodeTime } from '../lib/store.js'
 import { showToast } from '../lib/ui.js'
 import { esc, escAttr, episodeNumber, isRecord } from '../lib/text.js'
 import { groupKey } from '../lib/group.js'
@@ -220,6 +220,11 @@ function clearNativeState() {
 function resetPlayerMedia() {
   state.player.token += 1
   clearTimeout(state.player.timer)
+  // 上一集的进度定时器先停掉，免得它把旧地址的秒数反复写回记录
+  if (typeof state.player.stopEpisodeMemory === 'function') {
+    try { state.player.stopEpisodeMemory() } catch {}
+  }
+  state.player.stopEpisodeMemory = null
   // 播放 HUD 的网速来自 hls 分片回调，换片子就得清零，不然新片开头显示的还是上一部的速率
   state.player.bitrate = 0
   if (typeof state.player.closeEpisodePanel === 'function') state.player.closeEpisodePanel()
@@ -260,15 +265,21 @@ async function playMedia(url, options) {
   video.hidden = false
   if (frame) frame.hidden = true
 
-  const resumeTime = Number(options.resumeTime) || 0
+  // 续播点：调用方没指定时，按这一集自己的地址找上次真正播到的秒数。
+  // 只读本地记录里的「地址 + 秒数」，不碰任何视频缓存
+  const resumeTime = Number(options.resumeTime) || watchTimeFor(findWatch(state.group), url)
   const points = state.skip.auto !== false ? skipPointsFor(state.group) : null
   const intro = points && points.intro > 3 ? points.intro : 0
   const sourceUrl = proxyManifestUrl(url)
   const usingProxy = sourceUrl !== url
+  // 起播只跳一次：跳成功后把这个值清掉，免得环回快进又跳回老位置
+  let startPointOnce = resumeTime
   const applyStartPoint = () => {
     if (!video.duration) return
-    const canResume = resumeTime > 5 && resumeTime < video.duration - 8
-    let target = canResume ? resumeTime : 0
+    const point = startPointOnce
+    startPointOnce = 0
+    const canResume = point > 5 && point < video.duration - 8
+    let target = canResume ? point : 0
     // 从头看，或续播点还落在片头里时，直接跳到片头结束
     if (intro > target && intro < video.duration - 20) target = intro
     if (target > 0) {
@@ -279,6 +290,30 @@ async function playMedia(url, options) {
   state.player.playing = true
   state.player.kind = state.player.kind || 'mp4'
   updatePlayerStage()
+
+  // 这一集实际播到的秒数：每 5 秒把当前 device 时间写进本地记录（只有秒数，不存画面/分片）。
+  // 离开页面、切集、暂停都补记一次，关掉浏览器再打开同一集也能接着看
+  const episodeUrl = url
+  const remember = () => {
+    if (token !== state.player.token) return
+    if (!video.currentTime || video.currentTime < 3) return
+    // 快进到片尾的接近结束位置不当作进度，下次从更早的地方接着看
+    if (Number.isFinite(video.duration) && video.duration && video.currentTime > video.duration - 5) {
+      rememberEpisodeTime(episodeUrl, 0, video.duration)
+      return
+    }
+    rememberEpisodeTime(episodeUrl, video.currentTime, video.duration)
+  }
+  video.addEventListener('timeupdate', remember)
+  video.addEventListener('pause', remember)
+  const rememberTimer = setInterval(remember, 5000)
+  const flushRemember = () => remember()
+  window.addEventListener('pagehide', flushRemember)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) remember() })
+  state.player.stopEpisodeMemory = () => {
+    clearInterval(rememberTimer)
+    window.removeEventListener('pagehide', flushRemember)
+  }
 
   // 只有 mp4 或不支持 MSE 的浏览器才走原生播放；桌面 Chrome 的 canPlayType 不可信
   const nativeOnly = !window.MediaSource && !!video.canPlayType('application/vnd.apple.mpegurl')
@@ -693,6 +728,14 @@ function saveProgress(time, duration) {
   record.duration = duration || 0
   record.progress = record.duration ? Math.min(1, record.time / record.duration) : 0
   record.updatedAt = Date.now()
+  // 顺手把「这一集播到第几秒」也按地址记下，换线/重开播放器时能精确回到同一位置
+  const line = state.lines[state.lineIndex]
+  const episode = line && line.episodes[state.episodeIndex]
+  if (episode && episode.url && record.episodeUrl === String(episode.url)) {
+    record.episodeTime = Math.max(0, Math.floor(Number(time) || 0))
+    record.episodeDuration = Math.max(0, Math.floor(Number(duration) || 0))
+    record.episodeTimeAt = Date.now()
+  }
   persistWatch()
 }
 
@@ -715,6 +758,14 @@ function flushProgress() {
   record.duration = play.duration || record.duration || 0
   record.progress = record.duration ? Math.min(1, record.time / record.duration) : 0
   record.updatedAt = Date.now()
+  // 网页播放：离开详情页/切后台时也补记一次本集地址的进度
+  const line = state.lines[state.lineIndex]
+  const episode = line && line.episodes[state.episodeIndex]
+  if (episode && episode.url && record.episodeUrl === String(episode.url)) {
+    record.episodeTime = Math.max(0, Math.floor(Number(play.time) || 0))
+    record.episodeDuration = Math.max(0, Math.floor(Number(play.duration) || record.episodeDuration || 0))
+    record.episodeTimeAt = Date.now()
+  }
   persistWatch()
 }
 
