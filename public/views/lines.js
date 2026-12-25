@@ -3,10 +3,11 @@ import { state, findWatch } from '../lib/store.js'
 import { showToast } from '../lib/ui.js'
 import { episodeNumber } from '../lib/text.js'
 import { getJSON, detailPath } from '../lib/api.js'
-import { mediaKind, lineScore, lineTest, lineTestRank, resumeStubIndex, lineTestTargets, shortSourceName } from '../lib/media.js'
+import { mediaKind, lineScore, lineTest, lineTestRank, lineIsDirect, resumeStubIndex, lineTestTargets, shortSourceName } from '../lib/media.js'
+import { shell } from '../lib/shell.js'
 import { warmHls } from '../lib/hls.js'
 import { renderAltSources, refreshLineViews, updateOverlayLabel, playbackStarted } from './line-panel.js'
-import { renderEpisodes, mappedEpisodeIndex, selectLine, playInitial, playEpisode, setMessage } from './player.js'
+import { renderEpisodes, mappedEpisodeIndex, selectLine, playInitial, playEpisode, playbackTime, setMessage } from './player.js'
 import { stopMediaTests, probeMedia } from './media-test.js'
 
 const DETAIL_CONCURRENCY = 8
@@ -36,8 +37,14 @@ function loadLines(group, subset) {
       .then(data => {
         if (session !== state.lineToken) return
         const fresh = []
+        let webOnly = false
         for (const line of data.lines || []) {
           if (!line || !Array.isArray(line.episodes) || !line.episodes.length) continue
+          // 原生壳没有 iframe：网页播放页线路放不了，不混进线路列表里让用户白点
+          if (shell.available && !lineIsDirect(line)) {
+            webOnly = true
+            continue
+          }
           fresh.push({
             sourceId: entry.source.id,
             sourceName: entry.source.name,
@@ -48,6 +55,7 @@ function loadLines(group, subset) {
         }
         removeLineFailure(entry.source.id)
         if (fresh.length) mergeLines(fresh)
+        else if (webOnly) pushLineFailure(entry, '仅提供网页播放页，App 内无法播放', '')
         else pushLineFailure(entry, '没有可播放线路', 'no_line')
       })
       .catch(error => {
@@ -92,6 +100,7 @@ function finishLines(group, target) {
 
   setMessage('没有取到播放地址')
   state.playIntent = false
+  state.autoPlayOnTest = false
   updateOverlayLabel()
   renderAltSources(group)
 }
@@ -364,7 +373,7 @@ async function testLines() {
         if (first >= 0) {
           state.autoPlayOnTest = false
           state.playIntent = false
-          playEpisode(first, mappedEpisodeIndex(first), { auto: true, scroll: true })
+          playEpisode(first, mappedEpisodeIndex(first), { auto: true, resumeTime: 0, scroll: true })
           return
         }
       }
@@ -391,6 +400,7 @@ async function runLineTest(target, token) {
       ok: true,
       ms: Math.max(1, Math.round(result.ms || performance.now() - started)),
       height: Number(result.height) || 0,
+      probeOnly: !!result.probeOnly,
       at: Date.now()
     }
     rememberTest(target.url, state.tests[target.url])
@@ -427,32 +437,55 @@ function sortLinesByTest() {
   updateOverlayLabel()
 }
 
+function allDirectLinesTested() {
+  let testedAny = false
+  for (const line of state.lines) {
+    const url = line.episodes && line.episodes[0] && line.episodes[0].url
+    if (!url || mediaKind(url) === 'frame') continue
+    if (!lineTest(line)) return false
+    testedAny = true
+  }
+  return testedAny
+}
+
+function showNoPlayableNotice() {
+  // 全是超时就别说「没通过试播」，慢线路点开往往能放
+  const softOnly = state.lines.some(line => {
+    const test = lineTest(line)
+    return !!test && !test.ok && test.soft
+  })
+  setMessage(softOnly ? '线路试播超时，点一条线路手动播放' : '线路都没通过试播')
+}
+
 // 试播结果回来后，把默认线路换成真正能播的那条。
 // 已经出画面就不动；还在转圈时允许换一次，免得用户对着死线路干等。
 function settleBestLine() {
   if (state.lineManual || state.resumePending) return
 
-  // 从列表点进来的，或者用户已经点了播放但还在等试播：这一批结束后直接起播最快的那条
+  const best = state.lines.findIndex(line => {
+    const test = lineTest(line)
+    return !!test && test.ok
+  })
+
+  // 浏览器里从列表点进来的，或者用户已经点了播放但还在等试播：这一批结束后直接起播最快的那条
   if ((state.autoPlayOnTest || state.playIntent) && !state.player.playing) {
-    const best = state.lines.findIndex(line => {
-      const test = lineTest(line)
-      return !!test && test.ok
-    })
     if (best >= 0) {
       state.autoPlayOnTest = false
       state.playIntent = false
       if (state.resumeRecord) playInitial({ auto: true })
-      else playEpisode(best, mappedEpisodeIndex(best), { auto: true, scroll: true })
+      else playEpisode(best, mappedEpisodeIndex(best), { auto: true, resumeTime: 0, scroll: true })
       return
     }
 
-    // 全是网页线路、没有可试播的直链：直接播第一条
-    const frameIndex = state.lines.findIndex(line => mediaKind((line.episodes[0] && line.episodes[0].url) || '') === 'frame')
+    // 全是网页线路、没有可试播的直链：直接播第一条（原生壳里网页线路不可播，不做这一步）
+    const frameIndex = shell.available
+      ? -1
+      : state.lines.findIndex(line => mediaKind((line.episodes[0] && line.episodes[0].url) || '') === 'frame')
     if (frameIndex >= 0) {
       state.autoPlayOnTest = false
       state.playIntent = false
       if (state.resumeRecord) playInitial({ auto: true })
-      else playEpisode(frameIndex, mappedEpisodeIndex(frameIndex), { auto: true, scroll: true })
+      else playEpisode(frameIndex, mappedEpisodeIndex(frameIndex), { auto: true, resumeTime: 0, scroll: true })
       return
     }
 
@@ -460,12 +493,7 @@ function settleBestLine() {
     state.autoPlayOnTest = false
     state.playIntent = false
     updateOverlayLabel()
-    // 全是超时就别说「没通过试播」，慢线路点开往往能放
-    const softOnly = state.lines.some(line => {
-      const test = lineTest(line)
-      return !!test && !test.ok && test.soft
-    })
-    setMessage(softOnly ? '线路试播超时，点一条线路手动播放' : '线路都没通过试播')
+    showNoPlayableNotice()
     return
   }
 
@@ -476,11 +504,15 @@ function settleBestLine() {
   if (state.player.kind === 'frame' && frame && !frame.hidden) return
   if (playbackStarted()) return
 
-  const best = state.lines.findIndex(line => {
-    const test = lineTest(line)
-    return !!test && test.ok
-  })
-  if (best < 0 || best === state.lineIndex) return
+  if (best < 0) {
+    // 原生壳测速结束后不自动起播：所有可测线路都没通过时给出手动点击提示
+    if (shell.available && !state.lineTesting && !state.testing.size && !state.linePending.size && allDirectLinesTested()) {
+      updateOverlayLabel()
+      showNoPlayableNotice()
+    }
+    return
+  }
+  if (best === state.lineIndex) return
 
   const bestTest = lineTest(state.lines[best])
   const currentTest = lineTest(state.lines[state.lineIndex])
@@ -488,7 +520,7 @@ function settleBestLine() {
 
   if (state.player.playing) {
     const next = state.lines[best]
-    playEpisode(best, Math.min(state.episodeIndex, next.episodes.length - 1), { keepTried: true })
+    playEpisode(best, Math.min(state.episodeIndex, next.episodes.length - 1), { keepTried: true, resumeTime: playbackTime() })
     showToast(`已切到可播放的线路：${shortSourceName(next.sourceName)} · ${bestTest.ms}ms`)
     return
   }
@@ -501,7 +533,10 @@ function pickAndPlayLine(index) {
   testTimer = null
   state.linePicked = true
   state.lineManual = true
-  playEpisode(index, mappedEpisodeIndex(index), { scroll: true })
+  // 正在播放时换线接着当前秒数；还没开播（比如从「继续观看」进来先点了线路）不强行传 0，
+  // 让 playMedia 按目标地址自己的记录决定续播还是从头
+  const resumeTime = state.player.playing ? playbackTime() : undefined
+  playEpisode(index, mappedEpisodeIndex(index), { resumeTime, scroll: true })
 }
 
 // 换片/重测前先停掉后台试播和排队中的定时器，避免旧片源的试播结果写回新片。

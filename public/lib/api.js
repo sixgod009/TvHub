@@ -6,10 +6,11 @@ import { activeSources } from './source-groups.js'
 export const SEARCH_CONCURRENCY = 6
 export { collectItemsProgressive, searchPath, detailPath, getJSON, runPool, enabledSources, posterSrc, imageUrl }
 
-// 内容型接口的本地缓存时长：分类/榜单变化慢，搜索/详情里的线路有时效
+// 内容型接口的本地缓存时长：命中缓存立刻出画面、后台再悄悄刷新，所以有效期可以放长到一天，
+// 隔天再打开首页也不用对着骨架等一轮网络；搜索/详情里的线路有时效，保持短一些
 const CACHE_TTL = {
-  browse: 6 * 60 * 60 * 1000,
-  board: 6 * 60 * 60 * 1000,
+  browse: 24 * 60 * 60 * 1000,
+  board: 24 * 60 * 60 * 1000,
   search: 2 * 60 * 60 * 1000,
   detail: 2 * 60 * 60 * 1000
 }
@@ -103,24 +104,70 @@ function revalidate(path, ttl) {
   }).catch(() => {})
 }
 
-async function fetchJSON(path, options = {}) {
-  const response = await fetch(path, {
-    signal: options.signal,
-    headers: { Accept: 'application/json' }
-  })
-  let data = null
+// 壳里的拦截回调是单线程串行的，不能在里面等上游：上游请求由壳丢到后台线程，先回一个
+// code=pending 的响应，这里隔 retryAfterMs 再问一次，直到拿到真结果或报错。整个过程对调用方透明。
+const PENDING_MAX_WAIT_MS = 16000
+
+function abortError() {
   try {
-    data = await response.json()
+    return new DOMException('已取消', 'AbortError')
   } catch {
-    data = null
+    const error = new Error('已取消')
+    error.name = 'AbortError'
+    return error
   }
-  if (!response.ok || !data || data.ok === false) {
-    const error = new Error((data && data.error) || `请求失败（${response.status}）`)
-    error.status = response.status
-    error.code = (data && data.code) || ''
-    throw error
+}
+
+function waitRetry(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      reject(abortError())
+      return
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function fetchJSON(path, options = {}) {
+  const startedAt = Date.now()
+  while (true) {
+    const response = await fetch(path, {
+      signal: options.signal,
+      headers: { Accept: 'application/json' }
+    })
+    let data = null
+    try {
+      data = await response.json()
+    } catch {
+      data = null
+    }
+    if (data && data.ok === false && data.code === 'pending') {
+      if (Date.now() - startedAt > PENDING_MAX_WAIT_MS) {
+        const error = new Error('请求超时')
+        error.status = 504
+        error.code = 'timeout'
+        throw error
+      }
+      const delay = Math.min(800, Math.max(120, Number(data.retryAfterMs) || 220))
+      await waitRetry(delay, options.signal)
+      continue
+    }
+    if (!response.ok || !data || data.ok === false) {
+      const error = new Error((data && data.error) || `请求失败（${response.status}）`)
+      error.status = response.status
+      error.code = (data && data.code) || ''
+      throw error
+    }
+    return data
   }
-  return data
 }
 
 async function runPool(items, limit, task) {

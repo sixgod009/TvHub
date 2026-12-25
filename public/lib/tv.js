@@ -71,10 +71,7 @@ function popTvLayer(close) {
 }
 
 function initTv() {
-  if (!tvMode) return false
-  document.documentElement.classList.add('tv')
-
-  // 返回键统一入口：从最后打开的层开始关，全都没关掉才算「还能退一层」。
+  // 手机壳也需要处理系统返回键；只把遥控器导航限制在 TV 模式。
   window.__tvhubCloseLayer = closeTopLayer
 
   // 壳的物理返回键（Android）走这里：网页还能退一层就返回 true，壳据此不退出应用
@@ -88,6 +85,9 @@ function initTv() {
     else location.hash = '#/'
     return true
   }
+
+  if (!tvMode) return false
+  document.documentElement.classList.add('tv')
 
   document.addEventListener('keydown', onKeyDown, true)
   document.addEventListener('focusin', event => {

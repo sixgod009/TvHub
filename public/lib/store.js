@@ -2,7 +2,7 @@
 import { isRecord } from './text.js'
 import { groupKey } from './group.js'
 
-export { STORAGE, state, readJSON, readList, writeJSON, persistWatch, rememberKeyword, readSkip, normalizeSkipSeconds, persistSkip, findWatch, episodeTimeOf, rememberEpisodeTime, watchTimeFor }
+export { STORAGE, state, readJSON, readList, writeJSON, persistWatch, rememberKeyword, readSkip, normalizeSkipSeconds, persistSkip, findWatch, episodeTimeOf, rememberEpisodeTime, watchTimeFor, applyWatchTarget }
 
 // 收藏和观看记录都只存本机，写入失败（隐私模式/超额）时静默忽略。
 export function persistFavorites() {
@@ -133,6 +133,25 @@ function watchTimeFor(record, url) {
   const saved = episodeTimeOf(record)
   if (!saved || !url) return 0
   return saved.url === String(url) ? saved.time : 0
+}
+
+// 把一次新的播放目标写进观看记录：只有同一集、同一线路、同一地址才保留上次进度。
+// 切换下一集/上一集或换线时必须把 time / episodeTime 一起清零——否则旧记录的秒数会挂到
+// 新地址上，watchTimeFor 会误以为新一集已经看过，起播就跳到上一集看到的位置。
+function applyWatchTarget(existing, entry) {
+  const sameTarget = !!(existing && entry &&
+    existing.episodeName === entry.episodeName &&
+    existing.lineName === entry.lineName &&
+    String(existing.episodeUrl || '') === String(entry.episodeUrl || ''))
+  return {
+    ...entry,
+    time: sameTarget ? Number(existing.time) || 0 : 0,
+    duration: sameTarget ? Number(existing.duration) || 0 : 0,
+    progress: sameTarget ? Number(existing.progress) || 0 : 0,
+    episodeTime: sameTarget ? Math.max(0, Math.floor(Number(existing.episodeTime) || 0)) : 0,
+    episodeDuration: sameTarget ? Math.max(0, Math.floor(Number(existing.episodeDuration) || 0)) : 0,
+    episodeTimeAt: sameTarget ? Number(existing.episodeTimeAt) || 0 : 0
+  }
 }
 
 // 观看记录按「片名|年份」索引，播放器、线路定位和详情遮罩共用。

@@ -1,7 +1,7 @@
 // 电视端点卡片直通播放的全屏舞台层。
 // 找片源、取线路、换源期间盖住底下的列表；全部失败时在同一层换成「重试 / 返回」。
 // 列表页始终留在下面，所以退出播放器或按返回键时，焦点和滚动位置都还在原来那张卡片上。
-import { pushTvLayer, popTvLayer, focusFirst } from '../lib/tv.js'
+import { pushTvLayer, popTvLayer, focusFirst, tvMode } from '../lib/tv.js'
 import { esc, escAttr } from '../lib/text.js'
 
 export { openTvStage, closeTvStage, dismissTvStageSoon }
@@ -107,8 +107,10 @@ function renderLoading(note) {
     <div class="tv-direct-copy">
       <span class="spinner"></span>
       <p>${esc(note)}</p>
+      ${tvMode ? '' : '<button type="button" class="btn btn-ghost stage-cancel" data-stage-cancel>取消播放</button>'}
     </div>
   `
+  box.querySelector('[data-stage-cancel]')?.addEventListener('click', closeByBack)
 }
 
 function renderFail() {

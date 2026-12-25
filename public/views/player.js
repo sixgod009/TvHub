@@ -1,12 +1,13 @@
 // 播放器：起播、换源、选集、进度与片头片尾。
-import { state, persistWatch, persistSkip, findWatch, watchTimeFor, rememberEpisodeTime } from '../lib/store.js'
+import { state, persistWatch, persistSkip, findWatch, watchTimeFor, rememberEpisodeTime, applyWatchTarget } from '../lib/store.js'
 import { showToast } from '../lib/ui.js'
 import { esc, escAttr, episodeNumber, isRecord } from '../lib/text.js'
 import { groupKey } from '../lib/group.js'
 import { posterSrc } from '../lib/api.js'
-import { mediaKind, proxyManifestUrl, lineTest, lineKey, markLineVerified, isInsecureLine, lineCaption, shortSourceName, qualityLabelOf, formatClock } from '../lib/media.js'
+import { mediaKind, proxyManifestUrl, lineTest, lineKey, lineIsDirect, markLineVerified, isInsecureLine, lineCaption, shortSourceName, qualityLabelOf, formatClock } from '../lib/media.js'
 import { loadHls } from '../lib/hls.js'
 import { shell, onShellEvent } from '../lib/shell.js'
+import { pushTvLayer, popTvLayer } from '../lib/tv.js'
 import { isFavorite, toggleFavorite } from '../lib/favorites.js'
 import { renderAltSources, updateOverlayLabel, playbackStarted, updatePlayerStage } from './line-panel.js'
 import { clearMediaTests } from './media-test.js'
@@ -26,16 +27,23 @@ export {
   onTimeUpdate,
   markProgressDone,
   flushProgress,
+  currentPlayback,
+  playbackTime,
   stopPlayer,
   renderSkipPanel,
   setSkipPoint,
   setMessage,
   hideLoading,
-  setDirectFailoverHandler
+  setDirectFailoverHandler,
+  playLandscape,
+  exitLandscapeStage
 }
 
 // 电视直点播放没有详情页可退：线路全部放不了时交给 detail.js，在同一块舞台上换其它片源或重试
 let directFailoverHandler = null
+
+// 手机/平板壳的「横屏舞台」是否开着：同一个 #playerShell 原地转 90° 铺满屏幕，视频不换播放器、不重新加载。
+let landscapeStageOn = false
 
 function setDirectFailoverHandler(handler) {
   directFailoverHandler = typeof handler === 'function' ? handler : null
@@ -61,7 +69,8 @@ function renderEpisodes() {
   grid.querySelectorAll('[data-ep]').forEach(button => {
     button.addEventListener('click', () => {
       state.linePicked = true
-      playEpisode(state.lineIndex, Number(button.dataset.ep), { scroll: true })
+      // 用户点某一集就从这一集开头播；只有从观看记录/继续观看重新进来才按上次进度续播
+      playEpisode(state.lineIndex, Number(button.dataset.ep), { resumeTime: 0, scroll: true })
     })
   })
 
@@ -107,7 +116,10 @@ function selectLine(index) {
   renderAltSources(state.group)
 
   if (shouldPlay) {
-    playEpisode(index, state.episodeIndex)
+    // 正在播放时手动换线：同一集接着当前位置播，不要因为线路地址变了就跳回片头；
+    // 还没开播就交给 playMedia 按目标地址判断是否续播（同一线路可续播，换线从头）
+    const resumeTime = wasPlaying ? playbackTime() : undefined
+    playEpisode(index, state.episodeIndex, { resumeTime })
   } else {
     updateOverlayLabel()
   }
@@ -137,17 +149,22 @@ function playInitial(options = {}) {
     let lineIndex = state.lines.findIndex(line => line.sourceId === record.sourceId && line.lineName === record.lineName)
     if (lineIndex < 0) lineIndex = state.lines.findIndex(line => line.sourceId === record.sourceId)
     if (lineIndex >= 0) {
+      const episodes = state.lines[lineIndex].episodes
       const number = episodeNumber(record.episodeName)
-      let episodeIndex = number != null ? state.lines[lineIndex].episodes.findIndex(episode => episodeNumber(episode.name) === number) : -1
-      if (episodeIndex < 0) episodeIndex = Math.min(record.episodeIndex || 0, state.lines[lineIndex].episodes.length - 1)
-      playEpisode(lineIndex, Math.max(0, episodeIndex), {
-        resumeTime: record.time || 0,
+      let episodeIndex = number != null ? episodes.findIndex(episode => episodeNumber(episode.name) === number) : -1
+      if (episodeIndex < 0) episodeIndex = Math.min(record.episodeIndex || 0, episodes.length - 1)
+      const target = Math.max(0, episodeIndex)
+      const episode = episodes[target]
+      // 优先用同一播放地址记下的精确秒数；地址对不上（比如线路换了地址）才退回整片记录里的时间
+      const resumeTime = watchTimeFor(record, episode && episode.url) || record.time || 0
+      playEpisode(lineIndex, target, {
+        resumeTime,
         scroll: true
       })
       return
     }
   }
-  playEpisode(state.lines[state.lineIndex] ? state.lineIndex : 0, 0, { scroll: true })
+  playEpisode(state.lines[state.lineIndex] ? state.lineIndex : 0, 0, { resumeTime: 0, scroll: true })
 }
 
 function playEpisode(lineIndex, episodeIndex, options = {}) {
@@ -169,7 +186,11 @@ function playEpisode(lineIndex, episodeIndex, options = {}) {
   // 真有漏网的，按「这条线路放不了」交回直通流程换源，别停在没有任何兜底的等待里。
   if (state.player.kind === 'frame' && shell.available) {
     state.player.failedLines.add(lineKey(line))
-    if (state.directPlay && directFailoverHandler) directFailoverHandler({ reason: '网页线路放不了' })
+    if (state.directPlay && directFailoverHandler) {
+      directFailoverHandler({ reason: '网页线路放不了' })
+    } else {
+      showToast('这条线路是网页播放页，App 内放不了，请换一条线路')
+    }
     return
   }
 
@@ -191,7 +212,8 @@ function playEpisode(lineIndex, episodeIndex, options = {}) {
   setMessage('正在加载：' + episode.name)
   saveWatch(episode)
 
-  if (options.scroll && state.player.kind !== 'frame') {
+  // 横屏舞台里整块窗口已经铺满，别再滚动底下的详情页
+  if (options.scroll && state.player.kind !== 'frame' && !landscapeStageOn) {
     document.getElementById('playerShell')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }
 
@@ -234,6 +256,7 @@ function resetPlayerMedia() {
     video.pause()
     video.removeAttribute('src')
     video.load()
+    try { video.currentTime = 0 } catch {}
     video.hidden = true
   }
   const frame = document.getElementById('mediaFrame')
@@ -246,8 +269,9 @@ function resetPlayerMedia() {
 
 async function playMedia(url, options) {
   const token = ++state.player.token
-  // 电视壳：视频交给原生 ExoPlayer，网页只负责选集、进度与换源
-  if (shell.available) {
+  // 电视壳：视频交给原生 ExoPlayer，网页只负责选集、进度与换源。
+  // 手机/平板壳始终在详情页视频窗口里用网页 <video> 播（横屏也是把这块窗口原地转 90°，不换播放器）。
+  if (shell.tvNative) {
     playNative(url, options, token)
     return
   }
@@ -261,9 +285,11 @@ async function playMedia(url, options) {
   video.hidden = false
   if (frame) frame.hidden = true
 
-  // 续播点：调用方没指定时，按这一集自己的地址找上次真正播到的秒数。
-  // 只读本地记录里的「地址 + 秒数」，不碰任何视频缓存
-  const resumeTime = Number(options.resumeTime) || watchTimeFor(findWatch(state.group), url)
+  // 续播点：明确传了 resumeTime（包括 0）就听调用方的；否则才按这一集自己的地址找上次真正播到的秒数。
+  // 只读本地记录里的「地址 + 秒数」，不碰任何视频缓存；点下一集/选集时调用方显式传 0，保证从头播
+  const resumeTime = options.resumeTime === undefined || options.resumeTime === null
+    ? watchTimeFor(findWatch(state.group), url)
+    : Math.max(0, Number(options.resumeTime) || 0)
   const points = state.skip.auto !== false ? skipPointsFor(state.group) : null
   const intro = points && points.intro > 3 ? points.intro : 0
   const sourceUrl = proxyManifestUrl(url)
@@ -300,23 +326,42 @@ async function playMedia(url, options) {
     }
     rememberEpisodeTime(episodeUrl, video.currentTime, video.duration)
   }
+  const flushRemember = () => remember()
+  let rememberTimer = null
+  let onVisibility = null
+  let onLoadedMetadata = null
+  let onLoadedData = null
+  // 切集时 <video> 元素会复用：上一集挂上的 timeupdate / pause / loadedmetadata 必须全部摘掉，
+  // 否则旧闭包里的续播点或旧地址的秒数会在新一集加载时重新生效
+  const cleanupListeners = () => {
+    if (rememberTimer) clearInterval(rememberTimer)
+    rememberTimer = null
+    window.removeEventListener('pagehide', flushRemember)
+    if (onVisibility) document.removeEventListener('visibilitychange', onVisibility)
+    video.removeEventListener('timeupdate', remember)
+    video.removeEventListener('pause', remember)
+    if (onLoadedMetadata) video.removeEventListener('loadedmetadata', onLoadedMetadata)
+    if (onLoadedData) video.removeEventListener('loadeddata', onLoadedData)
+  }
   video.addEventListener('timeupdate', remember)
   video.addEventListener('pause', remember)
-  const rememberTimer = setInterval(remember, 5000)
-  const flushRemember = () => remember()
+  rememberTimer = setInterval(remember, 5000)
   window.addEventListener('pagehide', flushRemember)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) remember() })
-  state.player.stopEpisodeMemory = () => {
-    clearInterval(rememberTimer)
-    window.removeEventListener('pagehide', flushRemember)
+  onVisibility = () => { if (document.hidden) remember() }
+  document.addEventListener('visibilitychange', onVisibility)
+  state.player.stopEpisodeMemory = cleanupListeners
+  onLoadedMetadata = () => {
+    if (token !== state.player.token) return
+    applyStartPoint()
   }
+  onLoadedData = () => nudgePlaybackTimeout(token)
 
   // 只有 mp4 或不支持 MSE 的浏览器才走原生播放；桌面 Chrome 的 canPlayType 不可信
   const nativeOnly = !window.MediaSource && !!video.canPlayType('application/vnd.apple.mpegurl')
   if (state.player.kind === 'mp4' || nativeOnly) {
     video.src = sourceUrl
-    video.addEventListener('loadedmetadata', applyStartPoint, { once: true })
-    video.addEventListener('loadeddata', () => nudgePlaybackTimeout(token), { once: true })
+    video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true })
+    video.addEventListener('loadeddata', onLoadedData, { once: true })
     startVideo(video)
     armPlaybackTimeout(token)
     return
@@ -364,7 +409,7 @@ async function playMedia(url, options) {
     hls.once(Hls.Events.MANIFEST_PARSED, () => {
       if (token !== state.player.token) return
       nudgePlaybackTimeout(token)
-      video.addEventListener('loadedmetadata', applyStartPoint, { once: true })
+      video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true })
       startVideo(video)
     })
     armPlaybackTimeout(token)
@@ -432,7 +477,127 @@ function nativeLineNote(line) {
   const test = lineTest(line)
   if (!test) return ''
   if (!test.ok) return test.soft ? '' : (test.reason || '无法播放')
-  return [qualityLabelOf(test.height), test.manual ? '' : test.ms + 'ms'].filter(Boolean).join(' · ')
+  return [test.probeOnly ? '已响应' : qualityLabelOf(test.height), test.manual ? '' : test.ms + 'ms'].filter(Boolean).join(' · ')
+}
+
+// 手机/平板壳详情页窗口旁的「横屏播放」：把同一个视频窗口（#playerShell）原地转 90° 铺满屏幕，
+// 视频不换播放器、不重新加载、不打断缓冲，画面接着播；点横屏底部的「退出横屏」或系统返回键退出。
+// 窗口里还没起播时，沿用「继续观看」的线路和进度先起播，画面出来就在横屏舞台里。
+function playLandscape() {
+  if (!shell.available || shell.tvNative) return false
+  if (!state.lines.length) {
+    showToast('线路还没到，稍等一下')
+    return false
+  }
+  if (!state.player.playing) {
+    const line = state.lines[state.lineIndex] || state.lines[0]
+    const episode = line && (line.episodes[state.episodeIndex] || line.episodes[0])
+    if (episode && mediaKind(episode.url) === 'frame') {
+      showToast('这条线路是网页播放页，App 内放不了，请换一条线路')
+      return false
+    }
+  }
+  setLandscapeStage(true)
+  if (!state.player.playing) playInitial()
+  return true
+}
+
+// 横屏舞台里从详情页搬进来的节点（片头片尾面板 / 选集 / 播放器下方按钮条），退出时原样放回原位置
+let landscapeMoved = []
+// 进横屏前 <video> 的 controls 状态：横屏里换成自己的播放条，退出时还原
+let landscapeSavedControls = null
+
+// 开/关横屏舞台：给 #playerShell 挂 .is-landscape（CSS 转 90° 铺满整屏），
+// 同时通知壳锁住竖屏方向 + 收起系统栏（网页自己转，系统方向别抢着转）。
+function setLandscapeStage(on) {
+  const stage = document.getElementById('playerShell')
+  const active = !!on && !!stage
+  if (active !== landscapeStageOn) {
+    landscapeStageOn = active
+    if (active) pushTvLayer(exitLandscapeStage)
+    else popTvLayer(exitLandscapeStage)
+  }
+  document.body.classList.toggle('landscape-stage', active)
+  if (stage) stage.classList.toggle('is-landscape', active)
+  if (active) mountLandscapeStage(stage)
+  else unmountLandscapeStage(stage)
+  shell.landscapeStage(active)
+}
+
+// 进入横屏：把播放器下方那排按钮、片头片尾面板和选集搬进旋转后的舞台底部（选集/投屏/上下集/片头片尾
+// 在横屏下照样能点），关闭 <video> 原生控件换成舞台底部的播放/暂停 + 进度条。
+function mountLandscapeStage(stage) {
+  if (!document.getElementById('landscapeExtra')) {
+    const extra = document.createElement('div')
+    extra.className = 'landscape-extra'
+    extra.id = 'landscapeExtra'
+    landscapeMoved = []
+    const parent = stage.parentElement
+    const bar = parent ? parent.querySelector('.player-bar') : null
+    // 顺序即纵向排布：面板在上、按钮条贴底
+    for (const el of [document.getElementById('skipPanel'), document.getElementById('episodeSection'), bar]) {
+      if (!el || !el.parentNode) continue
+      const anchor = document.createComment('landscape-anchor')
+      el.parentNode.insertBefore(anchor, el)
+      landscapeMoved.push({ el, anchor })
+      extra.appendChild(el)
+    }
+    stage.appendChild(extra)
+  }
+  stage.classList.remove('episodes-open')
+  const landscapeBtn = document.getElementById('playerLandscape')
+  if (landscapeBtn) landscapeBtn.hidden = true
+  const rotateExit = document.getElementById('playerRotateExit')
+  if (rotateExit) rotateExit.hidden = false
+  const episodesToggle = document.getElementById('playerEpisodes')
+  if (episodesToggle) episodesToggle.hidden = false
+  const playbackBtn = document.getElementById('landscapePlay')
+  if (playbackBtn) playbackBtn.hidden = false
+  const video = document.getElementById('mediaVideo')
+  if (video) {
+    if (landscapeSavedControls == null) landscapeSavedControls = !!video.controls
+    video.controls = false
+  }
+  // 让底部控制条先露出来，3 秒后跟着 HUD 一起淡出，碰画面再回来
+  try { stage.dispatchEvent(new Event('pointermove')) } catch {}
+}
+
+// 退出横屏：把搬走的节点按原位置放回详情页、还原 <video> 原生控件和那几个只在竖屏出现的按钮
+function unmountLandscapeStage(stage) {
+  for (const item of landscapeMoved) {
+    const parent = item.anchor.parentNode
+    if (parent) {
+      parent.insertBefore(item.el, item.anchor)
+      item.anchor.remove()
+    }
+  }
+  landscapeMoved = []
+  const extra = document.getElementById('landscapeExtra')
+  if (extra) extra.remove()
+  if (stage) stage.classList.remove('episodes-open')
+  const landscapeBtn = document.getElementById('playerLandscape')
+  if (landscapeBtn) landscapeBtn.hidden = !shell.available || shell.tvNative
+  const rotateExit = document.getElementById('playerRotateExit')
+  if (rotateExit) rotateExit.hidden = true
+  const episodesToggle = document.getElementById('playerEpisodes')
+  if (episodesToggle) {
+    episodesToggle.hidden = true
+    episodesToggle.setAttribute('aria-expanded', 'false')
+  }
+  const playbackBtn = document.getElementById('landscapePlay')
+  if (playbackBtn) playbackBtn.hidden = true
+  const video = document.getElementById('mediaVideo')
+  if (video && landscapeSavedControls != null) {
+    video.controls = landscapeSavedControls
+    landscapeSavedControls = null
+  }
+}
+
+// 退出横屏舞台：回到详情页竖屏窗口，视频接着播（「退出横屏」按钮与系统返回键都走这里）
+function exitLandscapeStage() {
+  if (!landscapeStageOn) return false
+  setLandscapeStage(false)
+  return true
 }
 
 function playFrame(url, options) {
@@ -543,6 +708,7 @@ function failover(reason) {
   const order = state.lines
     .map((item, index) => {
       if (index === state.lineIndex) return null
+      if (shell.available && !lineIsDirect(item)) return null
       if (wasDirect && state.player.failedLines.has(lineKey(item))) return null
       const test = lineTest(item)
       const cost = !test ? 5000 : test.ok ? test.ms : 1000000
@@ -561,7 +727,11 @@ function failover(reason) {
     if (nextEpisodeIndex < 0) continue
     if (state.player.tried.has(candidate.index + ':' + nextEpisodeIndex)) continue
 
-    const resumeTime = resumeRecord && nextEpisodeIndex === state.episodeIndex ? resumeRecord.time || 0 : 0
+    // 正在播放时换线才显式接着当前秒数播；还没开播时不传，让 playMedia 按目标地址查记录
+    const current = nextEpisodeIndex === state.episodeIndex ? playbackTime() : 0
+    const resumeTime = current > 0
+      ? current
+      : (resumeRecord && nextEpisodeIndex === state.episodeIndex ? resumeRecord.time || 0 : 0)
     if (wasDirect) {
       // 旧播放页正在关、新播放页还没起来：先用舞台盖住这一瞬，别闪一下底下的列表
       openTvStage({
@@ -576,6 +746,8 @@ function failover(reason) {
   }
 
   state.player.playing = false
+  // 线路全挂时别把用户留在转着的横屏黑屏里，退回竖屏窗口看提示
+  setLandscapeStage(false)
   hideLoading()
   setMessage(reason + '，所有线路都试过了')
   updatePlayerStage()
@@ -593,7 +765,8 @@ function nextEpisode() {
   if (!line) return
   if (state.episodeIndex + 1 < line.episodes.length) {
     state.linePicked = true
-    playEpisode(state.lineIndex, state.episodeIndex + 1, { scroll: true })
+    // 下一集必须从头播：显式传 0，不让上一集的秒数成为新一集的续播点
+    playEpisode(state.lineIndex, state.episodeIndex + 1, { resumeTime: 0, scroll: true })
   } else {
     showToast('已经是最后一集')
   }
@@ -604,7 +777,7 @@ function prevEpisode() {
   if (!line) return
   if (state.episodeIndex > 0) {
     state.linePicked = true
-    playEpisode(state.lineIndex, state.episodeIndex - 1, { scroll: true })
+    playEpisode(state.lineIndex, state.episodeIndex - 1, { resumeTime: 0, scroll: true })
   } else {
     showToast('已经是第一集')
   }
@@ -629,10 +802,17 @@ function setMessage(text) {
 }
 
 function stopPlayer() {
+  // 离开详情页（返回/切标签/路由跳转）先把当前这一集的进度落盘，重新进来才能从原位置续播
+  flushProgress()
   state.player.playing = false
   state.player.token += 1
+  setLandscapeStage(false)
   clearTimeout(state.player.timer)
   clearNativeState()
+  if (typeof state.player.stopEpisodeMemory === 'function') {
+    try { state.player.stopEpisodeMemory() } catch {}
+  }
+  state.player.stopEpisodeMemory = null
   if (state.player.hls) {
     try { state.player.hls.destroy() } catch {}
     state.player.hls = null
@@ -679,17 +859,16 @@ function saveWatch(episode) {
     episodeIndex: state.episodeIndex,
     episodeName: episode.name,
     episodeUrl: episode.url,
-    time: existing && existing.episodeName === episode.name && existing.lineName === line.lineName ? existing.time || 0 : 0,
-    duration: existing && existing.episodeName === episode.name ? existing.duration || 0 : 0,
-    progress: existing && existing.episodeName === episode.name ? existing.progress || 0 : 0,
     updatedAt: Date.now()
   }
+  // 同一集同一线路同一地址才保留上次进度；切到下一集时旧秒数必须清零
+  const next = applyWatchTarget(existing, record)
 
   if (existing) {
-    Object.assign(existing, record)
+    Object.assign(existing, next)
     state.watch = [existing, ...state.watch.filter(item => item.key !== key)]
   } else {
-    state.watch.unshift(record)
+    state.watch.unshift(next)
   }
   state.watch = state.watch.slice(0, 30)
   persistWatch()
@@ -773,6 +952,12 @@ function currentPlayback() {
   const video = document.getElementById('mediaVideo')
   if (!video || video.hidden) return null
   return { time: video.currentTime || 0, duration: video.duration || 0 }
+}
+
+function playbackTime() {
+  const play = currentPlayback()
+  const time = play ? Number(play.time) : 0
+  return Number.isFinite(time) && time > 0 ? time : 0
 }
 
 function skipPointsFor(group) {

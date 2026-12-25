@@ -4,6 +4,8 @@
 
 export { shell, onShellEvent }
 
+import { tvMode } from './tv.js'
+
 const native = typeof window !== 'undefined' ? window.TvHubNative : null
 const listeners = new Set()
 const pending = []
@@ -39,6 +41,11 @@ const shell = {
   get available() {
     return !!native && typeof native.play === 'function'
   },
+  // 电视壳：电视盒子的 WebView 没有能用的网页 HLS 播放器，起播直接整屏交给原生 ExoPlayer。
+  // 手机/平板壳不是这样：详情页视频窗口里用网页 <video> 播，「横屏播放」也是把这块窗口原地转 90°。
+  get tvNative() {
+    return this.available && tvMode
+  },
   get info() {
     if (!native || typeof native.getShellInfo !== 'function') return null
     try {
@@ -60,6 +67,39 @@ const shell = {
     if (!native || typeof native.stop !== 'function') return
     try {
       native.stop()
+    } catch {}
+  },
+  // 详情页窗口里的「横屏播放」：网页自己把播放窗口转 90° 铺满，壳只负责锁竖屏方向 + 收起系统栏
+  landscapeStage(on) {
+    if (!native || typeof native.landscapeStage !== 'function') return
+    try {
+      native.landscapeStage(!!on)
+    } catch {}
+  },
+  // 详情页窗口里的「投屏到电视」：壳用 DLNA 搜索同一 Wi-Fi 下的电视/盒子，设备列表与投屏结果通过事件回传
+  // （type:'cast', event:'searching' | 'devices' | 'connected' | 'disconnected' | 'error'）。设备面板画在网页里。
+  castSearch() {
+    if (!native || typeof native.castSearch !== 'function') return false
+    try {
+      native.castSearch()
+      return true
+    } catch {
+      return false
+    }
+  },
+  castPlay(options) {
+    if (!native || typeof native.castPlay !== 'function') return false
+    try {
+      native.castPlay(JSON.stringify(options || {}))
+      return true
+    } catch {
+      return false
+    }
+  },
+  castStop() {
+    if (!native || typeof native.castStop !== 'function') return
+    try {
+      native.castStop()
     } catch {}
   },
   // 页面启动完成后告诉壳一声。壳据此知道脚本真的跑起来了；

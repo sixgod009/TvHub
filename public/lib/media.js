@@ -1,5 +1,6 @@
 // 媒体地址与线路展示的纯计算：类型判断、代理清单、测速文案、时间格式。
 import { state } from './store.js'
+import { shell } from './shell.js'
 
 export {
   mediaKind,
@@ -93,7 +94,7 @@ function proxyManifestUrl(url, sourceId) {
 }
 
 function isInsecureLine(line) {
-  if (location.protocol !== 'https:') return false
+  if (typeof location === 'undefined' || location.protocol !== 'https:' || shell.available) return false
   const url = String((line.episodes[0] && line.episodes[0].url) || '')
   return mediaKind(url) !== 'frame' && /^http:/i.test(url)
 }
@@ -153,7 +154,7 @@ function lineTestState(line) {
     return { text: (quality ? quality + ' · ' : '') + '可播放', tone: 'ok' }
   }
   const quality = qualityLabelOf(test.height)
-  const text = (quality ? quality + ' · ' : '') + test.ms + 'ms'
+  const text = (test.probeOnly ? '已响应 · ' : quality ? quality + ' · ' : '') + test.ms + 'ms'
   return { text, tone: test.ms < 1200 ? 'ok' : test.ms < 3000 ? 'warn' : 'bad' }
 }
 
@@ -163,6 +164,10 @@ function markLineVerified(url, height) {
   const test = state.tests[url]
   if (test && test.ok) {
     if (height) test.height = Number(height) || test.height
+    if (test.probeOnly) {
+      test.probeOnly = false
+      test.manual = true
+    }
     return
   }
   state.tests[url] = { ok: true, ms: 0, height: Number(height) || 0, manual: true, at: Date.now() }

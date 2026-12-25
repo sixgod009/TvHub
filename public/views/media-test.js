@@ -3,6 +3,8 @@
 import { state } from '../lib/store.js'
 import { mediaKind, proxyManifestUrl, hlsErrorText } from '../lib/media.js'
 import { loadHls } from '../lib/hls.js'
+import { getJSON } from '../lib/api.js'
+import { shell } from '../lib/shell.js'
 
 export { stopMediaTests, registerMediaTest, probeMedia, clearMediaTests }
 
@@ -46,6 +48,17 @@ function clearMediaTests() {
 // options.manifestOnly：只确认到「子清单拿到」就算通过，不等首个分片。
 // 电视直通起播前的判断用它：分片动辄几 MB，等它到位比用户愿意等的时间还长。
 async function probeMedia(url, token, sourceId, options = {}) {
+  // 原生播放不受 WebView 的 CORS/解码限制，不能用网页试播失败否定原生线路。
+  // 这里只做小流量 HTTP 可达性探测，真正能否解码以 ExoPlayer 的 ready/error 为准。
+  // 手机/平板壳不走这里：详情页视频窗口用的是网页播放器，照浏览器那套真实试播来测。
+  if (shell.tvNative) {
+    const params = new URLSearchParams({ u: url })
+    if (sourceId) params.set('r', sourceId)
+    const data = await getJSON('/api/probe?' + params)
+    if (token !== state.testToken) throw new Error('已取消')
+    if (!data.reachable) throw softError(data.error || '线路暂未响应')
+    return { ms: Number(data.ms) || 1, height: 0, probeOnly: true }
+  }
   if (mediaKind(url) === 'mp4') return testNativeVideo(url, token)
   const Hls = await loadHls().catch(() => null)
   if (token !== state.testToken) throw new Error('已取消')

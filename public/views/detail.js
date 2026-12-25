@@ -30,7 +30,9 @@ import {
   hideLoading,
   stopPlayer,
   flushProgress,
-  setDirectFailoverHandler
+  setDirectFailoverHandler,
+  playLandscape,
+  exitLandscapeStage
 } from './player.js'
 import { bindPlayerExtras, releasePlayerExtras } from '../lib/player-extras.js'
 
@@ -53,6 +55,14 @@ function closeDetailDrawers(restoreFocus = true) {
   }
   if (restoreFocus) drawerTrigger = null
   return closed
+}
+
+// 横屏舞台里选完集（或切换线路）后把底部展开的选集面板收起来，让画面露出来
+function closeLandscapeEpisodes() {
+  const stage = document.getElementById('playerShell')
+  if (!stage || !stage.classList.contains('episodes-open')) return
+  stage.classList.remove('episodes-open')
+  document.getElementById('playerEpisodes')?.setAttribute('aria-expanded', 'false')
 }
 
 function openDetailDrawer(name, trigger) {
@@ -111,8 +121,11 @@ async function renderDetailRoute(title, year) {
   state.pendingGroup = null
   const meta = state.pendingMeta && titlesMatch(state.pendingMeta.title || title, title) ? state.pendingMeta : null
   state.pendingMeta = null
-  // 从列表卡片点进来，试播成功就直接起播；直接打开链接不自动播
-  state.autoPlayOnTest = !!pending || !!meta
+  // 从列表卡片点进来（或带元数据）的：试播成功后在详情页的视频窗口里直接起播；直接打开链接不自动播。
+  // 手机/平板壳也走这条：窗口内用网页播放器播，不弹整屏播放页，用户点「横屏播放」才进原生横屏。
+  // 电视壳起播是整屏 PlayerActivity：测速完只展示结果并选好默认线路，由用户自己点「全屏播放」再进播放器。
+  state.autoPlayOnTest = (!!pending || !!meta) && !shell.tvNative
+  state.playIntent = false
   const routeToken = ++state.routeToken
 
   state.detailQuery = { title, year }
@@ -216,7 +229,8 @@ async function resumeFromMeta(title, year, meta) {
     loadLines(group)
     return true
   }
-  playInitial({ auto: true })
+  // 手机壳和浏览器一样直接在窗口里续播；电视壳停在详情页展示上次的集数和进度，由用户点播放后再进全屏播放器
+  if (!shell.tvNative) playInitial({ auto: true })
   // 补齐同一片源的完整选集和线路；直连失败时能立即切到别的线路。
   loadLines(group, [{ source, item }])
   return true
@@ -455,6 +469,7 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
       <div class="player-message" id="playerMessage"></div>
       <div class="player-stage" id="playerStage" hidden><i></i><span id="playerStageText"></span></div>
       <div class="player-loading" id="playerLoading" hidden><span class="spinner"></span></div>
+      <div class="landscape-seek-hint" id="landscapeSeekHint" hidden></div>
     </div>
   `
 }
@@ -462,10 +477,20 @@ function playerMarkup(poster, overlayLabel, overlayNote) {
 function controlsMarkup() {
   return `
     <div class="player-bar">
+      <!-- 横屏舞台里的进度条：竖屏靠 <video controls>，横屏把它关了换成这套；竖屏下不显示 -->
+      <div class="landscape-progress" id="landscapeProgress">
+        <span class="landscape-time" id="landscapeTime">00:00</span>
+        <input type="range" class="landscape-seek" id="landscapeSeek" min="0" max="0" step="1" value="0" aria-label="播放进度">
+        <span class="landscape-time" id="landscapeDuration">00:00</span>
+      </div>
       <div class="player-actions">
         <button type="button" class="float-btn player-cast" id="playerCast" hidden title="投屏到电视" aria-label="投屏到电视">${ICONS.cast || '投屏'}</button>
         <button type="button" class="btn btn-small" id="prevEp">上一集</button>
+        <button type="button" class="btn btn-small" id="landscapePlay" hidden title="播放 / 暂停">暂停</button>
         <button type="button" class="btn btn-small" id="nextEp">下一集</button>
+        <button type="button" class="btn btn-small btn-ghost" id="playerEpisodes" hidden aria-expanded="false" aria-controls="episodeSection">选集</button>
+        <button type="button" class="btn btn-small btn-ghost" id="playerLandscape" hidden title="横屏播放">横屏播放</button>
+        <button type="button" class="btn btn-small btn-ghost" id="playerRotateExit" hidden title="退出横屏回到竖屏">退出横屏</button>
         <button type="button" class="btn btn-small btn-ghost" id="skipBtn" aria-expanded="false" aria-controls="skipPanel">片头片尾</button>
         <a class="btn btn-small btn-ghost" id="rawLink" target="_blank" rel="noopener noreferrer" hidden>源地址</a>
       </div>
@@ -613,9 +638,13 @@ function showDetail(group, meta, options = {}) {
   state.player.tried = new Set()
   // 上一部片子挂着的长按/HUD/投屏监听都指着已经要换掉的节点，先收掉
   releasePlayerExtras()
+  // 上一部片子还停在横屏舞台里的话先退出（收系统栏、去掉旋转类），别把新详情页也转着
+  exitLandscapeStage()
 
   const resume = findWatch(group)
-  const overlayLabel = resume ? `继续观看 · ${resume.episodeName || '正片'}` : '开始播放'
+  const overlayLabel = resume
+    ? `继续观看 · ${resume.episodeName || '正片'}`
+    : shell.tvNative ? '全屏播放' : '开始播放'
   const overlayNote = state.playIntent
     ? '线路到了自动播放，请稍候'
     : state.autoPlayOnTest
@@ -654,7 +683,9 @@ function showDetail(group, meta, options = {}) {
     button.addEventListener('click', () => closeDetailDrawers())
   })
   document.getElementById('episodeGrid').addEventListener('click', event => {
-    if (event.target.closest('[data-ep]')) closeDetailDrawers(false)
+    if (!event.target.closest('[data-ep]')) return
+    closeDetailDrawers(false)
+    closeLandscapeEpisodes()
   })
 
   const video = document.getElementById('mediaVideo')
@@ -720,6 +751,43 @@ function showDetail(group, meta, options = {}) {
   document.getElementById('prevEp').addEventListener('click', prevEpisode)
   document.getElementById('nextEp').addEventListener('click', nextEpisode)
 
+  // 手机/平板壳：窗口旁的「横屏播放」把同一个播放窗口原地转 90° 铺满屏幕，视频接着播不重新加载
+  const landscapeBtn = document.getElementById('playerLandscape')
+  if (landscapeBtn) {
+    landscapeBtn.hidden = !shell.available || shell.tvNative
+    landscapeBtn.addEventListener('click', () => playLandscape())
+  }
+  // 横屏舞台里的「退出横屏」：回到详情页竖屏窗口，视频接着播
+  const rotateExit = document.getElementById('playerRotateExit')
+  if (rotateExit) {
+    rotateExit.addEventListener('click', event => {
+      event.stopPropagation()
+      exitLandscapeStage()
+    })
+  }
+  // 横屏舞台里的「选集」：展开/收起底部（原播放器下方）的选集面板
+  const episodesToggle = document.getElementById('playerEpisodes')
+  if (episodesToggle) {
+    episodesToggle.addEventListener('click', () => {
+      const stage = document.getElementById('playerShell')
+      if (!stage || !stage.classList.contains('is-landscape')) return
+      const open = !stage.classList.contains('episodes-open')
+      stage.classList.toggle('episodes-open', open)
+      episodesToggle.setAttribute('aria-expanded', String(open))
+      if (!open) return
+      // 两个面板互斥：展开选集时收掉片头片尾
+      const skipPanel = document.getElementById('skipPanel')
+      if (skipPanel && !skipPanel.hidden) {
+        skipPanel.hidden = true
+        skipBtn?.setAttribute('aria-expanded', 'false')
+      }
+      const active = document.querySelector('#episodeGrid .ep-btn.active')
+      if (active && active.scrollIntoView) {
+        try { active.scrollIntoView({ block: 'nearest' }) } catch {}
+      }
+    })
+  }
+
   const skipBtn = document.getElementById('skipBtn')
   skipBtn.addEventListener('click', () => {
     const panel = document.getElementById('skipPanel')
@@ -727,7 +795,15 @@ function showDetail(group, meta, options = {}) {
     const open = panel.hidden
     panel.hidden = !open
     skipBtn.setAttribute('aria-expanded', String(open))
-    if (open) renderSkipPanel()
+    if (open) {
+      renderSkipPanel()
+      // 横屏舞台里两个面板互斥：展开片头片尾时收掉选集
+      const stage = document.getElementById('playerShell')
+      if (stage && stage.classList.contains('is-landscape')) {
+        stage.classList.remove('episodes-open')
+        episodesToggle?.setAttribute('aria-expanded', 'false')
+      }
+    }
   })
   document.getElementById('skipIntro').addEventListener('click', () => setSkipPoint('intro'))
   document.getElementById('skipOutro').addEventListener('click', () => setSkipPoint('outro'))
@@ -867,7 +943,7 @@ async function runWide(session, note) {
   })
 
   // 试播要用 hls.js（300 多 KB）：找片的同时就让它下载、编译，线路到了不用再等它
-  loadHls().catch(() => {})
+  if (!shell.tvNative) loadHls().catch(() => {})
 
   const abort = new AbortController()
   directAbort = abort
@@ -1059,6 +1135,7 @@ function ensureDirectProbes(session) {
           ok: true,
           ms: Math.max(1, Math.round(result.ms || performance.now() - started)),
           height: Number(result.height) || 0,
+          probeOnly: !!result.probeOnly,
           at: Date.now()
         }
       settleDirect(session)
@@ -1080,7 +1157,7 @@ function settleDirect(session) {
     // 能问的片源都问完了还是没有线路，搜索也结束了（不会有新的片源再来）
     if (!state.linePending.size && session.searchDone) {
       failDirect(session, '没有取到播放地址', session.webOnly
-        ? '片源只提供网页播放页，电视上放不了，可以重试或换一部'
+        ? '片源只提供网页播放页，原生播放器无法播放，可以重试或换一部'
         : '找到的片源都没有给出可播放的线路，可以重试')
     }
     return

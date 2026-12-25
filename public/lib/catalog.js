@@ -6,7 +6,8 @@ import { activeSources } from './source-groups.js'
 import { openTitle } from './nav.js'
 
 const PAGE_SOURCES = 8
-const CONCURRENCY = 6
+// 首页第一页要并发问 8 个源：并发数跟源数持平，谁先回来谁先上屏，别让排在后面的源干等
+const CONCURRENCY = 8
 
 // 首页分类 tab 翻页复用：单页取数 + 合并 + hasMore，口径与片库 loadNext 一致。
 // onPartial：每个源回来就回调一次已合并的结果。缓存命中的源是瞬间返回的，
@@ -16,20 +17,27 @@ async function fetchBrowsePage(category, page, options = {}) {
   const sources = options.sourceId ? allowed.filter(source => source.id === options.sourceId) : allowed.slice(0, PAGE_SOURCES)
   const collected = []
   let anyMore = false
+  let answered = 0
+  let failure = null
   await runPool(sources, CONCURRENCY, async source => {
     try {
       const data = await getJSON(browsePath(source, category, page, options.typeId), { signal: options.signal })
+      answered += 1
       if (data.hasMore) anyMore = true
       for (const item of data.items || []) {
         collected.push({ ...item, sourceId: source.id, sourceName: source.name, sourceUrl: source.url || '' })
       }
-    } catch {}
+    } catch (error) {
+      if (!failure) failure = error
+    }
     if (options.onPartial) {
       try {
         options.onPartial(mergeItems(collected, new Set(), category !== 'latest'), anyMore)
       } catch {}
     }
   })
+  // 单接口模式只有一个源，它挂了就没有任何内容可显示：把原因抛给首页，别让页面只剩一句「暂时没有内容」
+  if (options.sourceId && !answered && failure) throw failure
   return { items: mergeItems(collected, new Set(), category !== 'latest'), hasMore: anyMore }
 }
 

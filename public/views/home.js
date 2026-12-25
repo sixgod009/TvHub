@@ -110,25 +110,6 @@ window.addEventListener('tvhub:unplayable', event => {
   loadHomeFeatured(homeToken)
 })
 
-function preloadImage(src) {
-  if (!src) return Promise.resolve()
-  return new Promise(resolve => {
-    const image = new Image()
-    let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      image.onload = null
-      image.onerror = null
-      resolve()
-    }
-    image.onload = finish
-    image.onerror = finish
-    image.src = src
-    setTimeout(finish, 5000)
-  })
-}
-
 function hideFeatured(myToken) {
   if (myToken !== homeToken) return
   const featured = document.getElementById('homeFeatured')
@@ -165,6 +146,10 @@ function renderHome() {
           </div>
           <div class="home-featured-track" id="featuredTrack" role="tablist" aria-label="精选" data-nav="row"></div>
           <div class="home-hero-skeleton" aria-hidden="true">
+            <div class="hero-loading">
+              <span class="hero-loading-text">正在加载首页内容…</span>
+              <span class="hero-loading-bar"><i></i></span>
+            </div>
             <div class="hero-skeleton-track"><i></i><i></i><i></i><i></i><i></i><i></i></div>
           </div>
         </div>
@@ -379,15 +364,19 @@ async function setHomeSourceMode(sourceId, myToken) {
       tabs.innerHTML = '<span class="board-loading"><span class="spinner"></span>读取接口分类…</span>'
       try {
         const classes = await fetchSourceClasses(source)
-        if (myToken !== homeToken || homeSourceId !== sourceId) return
+        // 已经离开首页（切去「我的」等）就别再碰旧页面，等回来时 renderHome 会重新跑一遍
+        if (myToken !== homeToken || homeSourceId !== sourceId || !tabs.isConnected) return
         categories = [
           { id: 'latest', title: '推荐 / 最新', nativeType: '' },
           ...classes.map(item => ({ id: 'native:' + item.id, title: item.name, nativeType: item.id }))
         ]
-      } catch {
-        if (myToken !== homeToken || homeSourceId !== sourceId) return
+      } catch (error) {
+        if (myToken !== homeToken || homeSourceId !== sourceId || !tabs.isConnected) return
         categories = [{ id: 'latest', title: '推荐 / 最新', nativeType: '' }]
-        showToast('读取接口分类失败，先显示推荐 / 最新')
+        // 把壳/接口给的具体原因带出来（请求超时、网络请求失败、片源数据格式异常…），
+        // 只提示一句「读取接口分类失败」用户没法判断是源挂了还是等太久了
+        const reason = error && error.message ? String(error.message).slice(0, 40) : ''
+        showToast(reason ? `读取接口分类失败（${reason}），先显示推荐 / 最新` : '读取接口分类失败，先显示推荐 / 最新')
       }
     }
   }
@@ -491,9 +480,18 @@ function switchHomeCategory(categoryId, myToken) {
 
   const cacheKey = homeCacheKey('category', category.id)
   let entry = homeCategoryCache.get(cacheKey)
+  // 上次加载失败留下的空条目（items 为空且 hasMore=false）：丢掉重建，
+  // 否则复用时 loadNext 会被 hasMore=false 直接挡掉，返回首页后网格永远停在空白/骨架。
+  if (entry && !entry.items.length && !entry.hasMore) {
+    homeCategoryCache.delete(cacheKey)
+    entry = null
+  }
   if (!entry) {
-    entry = { items: [], page: 0, hasMore: true, loading: false, seen: new Set() }
+    entry = { items: [], page: 0, hasMore: true, loading: false, seen: new Set(), error: '' }
     homeCategoryCache.set(cacheKey, entry)
+  } else if (entry.loading) {
+    // 上一次取数属于已经离开的页面（token 已失效，回来时不会再写 DOM）：松掉占用，让本次重新拉取
+    entry.loading = false
   }
 
   const fresh = () => {
@@ -503,7 +501,7 @@ function switchHomeCategory(categoryId, myToken) {
   const renderGrid = () => {
     grid.innerHTML = entry.items.length
       ? entry.items.map((item, index) => browseCard(item, index)).join('')
-      : '<div class="empty board-empty"><p>暂时没有内容。</p></div>'
+      : `<div class="empty board-empty"><p>${esc(entry.error || '暂时没有内容。')}</p></div>`
   }
   const renderFoot = () => {
     if (entry.loading) foot.innerHTML = '<span class="board-loading"><span class="spinner"></span>加载更多…</span>'
@@ -557,10 +555,8 @@ function switchHomeCategory(categoryId, myToken) {
     try {
       const requestCategory = category.nativeType ? 'native' : category.id
       const data = await fetchBrowsePage(requestCategory, entry.page + 1, { onPartial, sourceId: homeSourceId || undefined, typeId: category.nativeType })
-      if (!fresh()) {
-        entry.loading = false
-        return
-      }
+      // 已经离开这个页面（切 tab / 去「我的」再回来）：旧请求不能再改共享缓存，新页面会自己重拉
+      if (!fresh()) return
       onPartial(data.items)
       flush()
       entry.page += 1
@@ -573,14 +569,17 @@ function switchHomeCategory(categoryId, myToken) {
         homeMoreObserver.unobserve(foot)
         homeMoreObserver.observe(foot)
       }
-    } catch {
+    } catch (error) {
+      if (!fresh()) return
       entry.loading = false
       entry.hasMore = false
-      if (fresh()) {
-        // 首屏骨架不是真实内容；网络失败时换回空态，别让电视一直停在假海报上
-        if (!entry.items.length) renderGrid()
-        renderFoot()
+      // 首屏骨架不是真实内容；网络失败时换回空态，别让电视一直停在假海报上
+      if (!entry.items.length) {
+        const reason = error && error.message ? `：${String(error.message).slice(0, 40)}` : ''
+        entry.error = `加载失败${reason}`
+        renderGrid()
       }
+      renderFoot()
     }
   }
 
@@ -707,8 +706,9 @@ async function loadHomeFeatured(myToken) {
   const scopedToGroup = !!activeSourceGroup() || !!homeSourceId
   // 首屏统一用精选清单（npm run tmdb:featured 生成，逐部到片源里验证过搜得到、取得到播放线路）。
   // 线上榜单只看热度，TMDB 综艺榜上的「美国好声音」这类采集站里没有的片也会占一张 banner。
-  // 电视端的清单随壳内置配置下发；网页端随 /api/config 下发。
-  const direct = shell.available
+  // 电视壳的清单随内置配置在启动时加载；手机壳与网页端按 /api/config 读取，
+  // 这样手机首页也能拿到 TMDB 精选，而不是只剩片库兜底。
+  const direct = tvMode && shell.available
   if (!scopedToGroup && !direct && !(state.config && Array.isArray(state.config.featured))) {
     try {
       const data = await getJSON('/api/config')
@@ -751,9 +751,8 @@ async function loadHomeFeatured(myToken) {
   const featured = document.getElementById('homeFeatured')
   const track = document.getElementById('featuredTrack')
   if (!featured || !track || !track.isConnected) return
-  const first = picked[0]
-  await preloadImage(featuredImage(first, first.backdrop || first.cover))
-  if (!fresh() || !featured.isConnected) return
+  // 标题、简介和缩略卡直接上屏，横图交给浏览器在后台加载（背景图加载完自然出现）：
+  // 以前这里要 await 首图预加载，TMDB 横图走 /api/img 慢的时候要卡满 5 秒兜底超时，整块横幅一直停在骨架上
 
   track.style.setProperty('--featured-cols', String(picked.length))
   track.innerHTML = picked.map((item, index) => featuredCard(item, index)).join('')
@@ -868,6 +867,22 @@ function setHeroArt(url, animate) {
   front.classList.remove('is-visible')
   heroArtFront = backId
 }
+
+// 壳里的 /api/img 没命中缓存时先回占位图、后台下完再通知：大图是背景图不是 <img>，得自己再指一次
+if (typeof window !== 'undefined') window.addEventListener('tvhub:image-ready', event => {
+  const target = event.detail
+  if (!target) return
+  const front = document.getElementById(heroArtFront)
+  if (!front) return
+  const match = /^url\("?(.+?)"?\)$/.exec(front.style.backgroundImage || '')
+  if (!match) return
+  try {
+    const url = new URL(match[1], location.href)
+    if (url.pathname !== '/api/img' || url.searchParams.get('u') !== target) return
+    url.searchParams.set('_', String(Date.now()))
+    front.style.backgroundImage = `url(${JSON.stringify(url.pathname + url.search)})`
+  } catch {}
+})
 
 function setHeroCopy(item, animate, myToken) {
   const copy = document.querySelector('.home-hero-copy')

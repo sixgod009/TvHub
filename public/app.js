@@ -2,19 +2,86 @@
 import { state, STORAGE, readList, readSkip } from './lib/store.js'
 import { isRecord, safeDecode } from './lib/text.js'
 import { loadSources } from './lib/source-list.js'
-import { goSearch } from './views/search.js'
 import { renderHome } from './views/home.js'
-import { renderSearch } from './views/search.js'
-import { renderDetailRoute, stopPlayer, flushProgress, playDirect } from './views/detail.js'
-import { renderLibrary } from './views/library.js'
-import { renderSources } from './views/sources.js'
 import { initTv, tvMode } from './lib/tv.js'
-import { openTvSearch } from './lib/tv-search.js'
 import { setDirectPlayHandler } from './lib/nav.js'
 import { shell } from './lib/shell.js'
+import { openTvStage, closeTvStage } from './views/tv-stage.js'
+
+// 首页启动只加载它自己用得到的模块：详情/播放器、搜索、片库、设置这些按需再拉。
+// 安卓 WebView 里每个模块都是一个单独的文件请求、还要逐个解析，首屏少拉十几万字节的 JS 起得更快。
+const VIEW_LOADERS = {
+  search: () => import('./views/search.js'),
+  detail: () => import('./views/detail.js'),
+  library: () => import('./views/library.js'),
+  sources: () => import('./views/sources.js')
+}
+const viewModules = new Map()
+const loadedViews = new Map()
+let routeSeq = 0
+
+// 返回值永远是 Promise：已加载过的也返回当初那个 Promise，不能一会儿返回 Promise 一会儿返回模块对象，
+// 否则第二次点「我的」「设置」时调用方 .then 直接报错，页面停在原地不动。
+function loadView(name) {
+  const cached = viewModules.get(name)
+  if (cached) return cached
+  const task = VIEW_LOADERS[name]().then(mod => {
+    loadedViews.set(name, mod)
+    return mod
+  })
+  viewModules.set(name, task)
+  return task
+}
+
+// 详情/播放器模块还没加载过，就既没有播放器要停、也没有进度要落盘
+function activeDetail() {
+  return loadedViews.get('detail') || null
+}
+
+function stopActivePlayer() {
+  const mod = activeDetail()
+  if (mod) mod.stopPlayer()
+}
+
+function flushProgress() {
+  const mod = activeDetail()
+  if (mod) mod.flushProgress()
+}
+
+function goSearch(keyword) {
+  loadView('search').then(mod => mod.goSearch(keyword)).catch(() => {})
+}
+
+function openTvHeaderSearch(initial, onSubmit) {
+  import('./lib/tv-search.js')
+    .then(mod => mod.openTvSearch({ initial, onSubmit }))
+    .catch(() => {})
+}
 
 // 电视端点卡片直连播放器；网页端保持原来的详情页流程。
-setDirectPlayHandler(playDirect)
+let directPending = null
+setDirectPlayHandler((title, year, meta) => {
+  if (!tvMode || !shell.available || !title) return false
+  const token = {}
+  directPending = token
+  // 详情模块是懒加载的：先同步盖上等待层。冷启动第一次按 OK 时模块还没下载完，
+  // 如果不先盖住，紧接着按下的方向键/OK 会穿透到首页卡片，焦点也会丢在原卡片上。
+  openTvStage({
+    note: `正在打开《${title}》`,
+    onClose: () => { if (directPending === token) directPending = null }
+  })
+  // 直连模块按需加载，加载完立刻由它接管舞台和取线路
+  loadView('detail').then(mod => {
+    if (directPending !== token) return
+    directPending = null
+    if (!mod.playDirect(title, year, meta)) closeTvStage()
+  }).catch(() => {
+    if (directPending !== token) return
+    directPending = null
+    closeTvStage()
+  })
+  return true
+})
 
 async function init() {
   initTv()
@@ -31,6 +98,7 @@ async function init() {
 }
 
 function route() {
+  const seq = ++routeSeq
   const raw = location.hash.replace(/^#/, '') || '/'
   const [pathPart, queryPart] = raw.split('?')
   const parts = pathPart.split('/').filter(Boolean).map(safeDecode)
@@ -72,41 +140,75 @@ function route() {
     else item.removeAttribute('aria-current')
   })
 
-  stopPlayer()
+  stopActivePlayer()
 
   const canRestore = view === 'search' || view === 'library'
   const restore = canRestore && state.listScrollHash === location.hash ? state.listScroll : null
   if (restore == null) window.scrollTo({ top: 0, behavior: 'instant' })
 
+  // 异步加载的视图：加载期间又切了路由（seq 变了）就放弃渲染，避免旧页面盖掉新页面
+  const renderLater = (name, render) => {
+    loadView(name).then(mod => {
+      if (seq !== routeSeq) return
+      render(mod)
+    }).catch(() => {})
+  }
+
   if (!parts.length) return renderHome()
   if (view === 'search') {
-    const result = renderSearch(parts[1] || '')
-    if (restore != null) {
-      state.listScrollHash = ''
-      requestAnimationFrame(() => window.scrollTo({ top: restore, behavior: 'instant' }))
-    }
-    return result
+    renderLater('search', mod => {
+      mod.renderSearch(parts[1] || '')
+      if (restore != null) {
+        state.listScrollHash = ''
+        requestAnimationFrame(() => window.scrollTo({ top: restore, behavior: 'instant' }))
+      }
+    })
+    return
   }
-  if (view === 'detail') return renderDetailRoute(parts[1] || '', new URLSearchParams(queryPart || '').get('year') || '')
+  if (view === 'detail') {
+    renderLater('detail', mod => mod.renderDetailRoute(parts[1] || '', new URLSearchParams(queryPart || '').get('year') || ''))
+    return
+  }
   // 分类页和榜单页都已经并进首页（分类 tab + 排行 tab），旧入口统一回首页
   if (view === 'browse' || view === 'discover' || view === 'board') {
     location.replace('#/')
     return
   }
   if (view === 'library') {
-    const result = renderLibrary()
-    if (restore != null) {
-      state.listScrollHash = ''
-      requestAnimationFrame(() => window.scrollTo({ top: restore, behavior: 'instant' }))
-    }
-    return result
+    renderLater('library', mod => {
+      mod.renderLibrary()
+      if (restore != null) {
+        state.listScrollHash = ''
+        requestAnimationFrame(() => window.scrollTo({ top: restore, behavior: 'instant' }))
+      }
+    })
+    return
   }
-  if (view === 'sources') return renderSources()
+  if (view === 'sources') {
+    renderLater('sources', mod => mod.renderSources())
+    return
+  }
   return renderHome()
 }
 
 function bindGlobal() {
   window.addEventListener('hashchange', route)
+
+  // 壳里的海报接口：缓存命中直接回真图；没命中先回一张透明占位图，后台下完后壳会调 __tvhubImageReady。
+  // 收到通知把页面上用到这张原图的 <img> 带个时间戳参数重新指一次，这次直接命中壳内缓存出真图。
+  window.__tvhubImageReady = target => {
+    if (!target) return
+    document.querySelectorAll('img[src*="/api/img"]').forEach(img => {
+      try {
+        const url = new URL(img.getAttribute('src'), location.href)
+        if (url.searchParams.get('u') !== target) return
+        url.searchParams.set('_', String(Date.now()))
+        img.setAttribute('src', url.pathname + url.search)
+      } catch {}
+    })
+    // 大图背景不是 <img>，交给首页模块自己判断要不要换
+    window.dispatchEvent(new CustomEvent('tvhub:image-ready', { detail: target }))
+  }
 
   // 海报加载失败时移除 img，露出模板里的首字占位。
   // 用文档级捕获监听代替内联 onerror，CSP 才能把 script-src 收到 'self'。
@@ -135,16 +237,14 @@ function bindGlobal() {
   }
   if (globalForm) {
     // 电视没有物理键盘：顶栏搜索框只是入口，按 OK 交给壳的原生输入框
-    const openTvHeaderSearch = () => {
-      openTvSearch({
-        initial: globalKeyword ? globalKeyword.value : '',
-        onSubmit: value => goSearch(value)
-      })
+    const onSubmit = value => goSearch(value)
+    const openTvHeaderSearchHere = () => {
+      openTvHeaderSearch(globalKeyword ? globalKeyword.value : '', onSubmit)
     }
     globalForm.addEventListener('submit', event => {
       event.preventDefault()
       if (tvMode) {
-        openTvHeaderSearch()
+        openTvHeaderSearchHere()
         return
       }
       goSearch(globalKeyword ? globalKeyword.value : '')
@@ -155,7 +255,7 @@ function bindGlobal() {
       globalKeyword.setAttribute('inputmode', 'none')
       globalForm.addEventListener('click', event => {
         event.preventDefault()
-        openTvHeaderSearch()
+        openTvHeaderSearchHere()
       })
     }
   }

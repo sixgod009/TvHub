@@ -2,6 +2,7 @@
 import { state, findWatch } from '../lib/store.js'
 import { esc, escAttr } from '../lib/text.js'
 import { shortSourceName, isInsecureLine, lineTag, lineQualityLabel, lineTestState, lineTestRank } from '../lib/media.js'
+import { shell } from '../lib/shell.js'
 import { errorReasonLabel } from './search.js'
 
 export { renderAltSources, refreshLineViews, updateOverlayLabel, resetOverlayHint, playbackStarted, updatePlayerStage }
@@ -58,8 +59,13 @@ function paintOverlay(preparing) {
 
   document.getElementById('playerOverlay')?.classList.toggle('is-testing', preparing)
 
+  const empty = !state.lines.length && state.detailSearchDone && !state.linePending.size
   if (!preparing) {
-    if (label) label.textContent = record ? `继续观看 · ${record.episodeName || '正片'}` : '开始播放'
+    if (label) {
+      label.textContent = record
+        ? `继续观看 · ${record.episodeName || '正片'}`
+        : empty ? '暂无可播线路' : shell.tvNative ? '全屏播放' : '开始播放'
+    }
     if (!note) return
     if (state.playIntent) note.textContent = '正在取线路…'
     else if (record) note.textContent = '从上次看到的位置继续'
@@ -67,7 +73,7 @@ function paintOverlay(preparing) {
       const line = state.lines[state.lineIndex] || state.lines[0]
       note.textContent = `${state.lines.length} 条线路 · 默认 ${shortSourceName(line.sourceName)}`
     }
-    else note.textContent = '正在取线路…'
+    else note.textContent = empty ? '片源没有给出可播放的地址' : '正在取线路…'
     return
   }
 
@@ -240,11 +246,13 @@ function updatePlayerStage() {
     stage = { tone: 'ok', text: `网页播放 · ${source}` }
   } else if (!state.lines.length) {
     const requested = state.requestedSources.size
-    if (requested) {
-      const replied = Math.max(0, requested - state.linePending.size)
+    const replied = Math.max(0, requested - state.linePending.size)
+    if (requested && (state.linePending.size || !state.detailSearchDone)) {
       stage = { tone: 'busy', text: `正在寻找片源 · 已回 ${replied}/${requested}` }
     } else if (!state.detailSearchDone) {
       stage = { tone: 'busy', text: '正在寻找片源…' }
+    } else if (requested) {
+      stage = { tone: 'bad', text: '没有可播放线路' }
     }
   } else if (state.lineTesting || state.testing.size || state.linePending.size) {
     stage = { tone: 'busy', text: `正在试播线路 · 已试 ${state.testedCount} 条` }
