@@ -12,7 +12,7 @@ import { buildGroups, groupTypes } from '../public/lib/group.js'
 import { CATEGORIES, categoryById, categoryForBoard } from '../public/lib/categories.js'
 import { resumeMeta } from '../public/lib/nav.js'
 import { mediaKind, formatClock, resumeStubIndex, lineTestTargets, lineIsDirect, lineTestState, lineTestRank, markLineVerified } from '../public/lib/media.js'
-import { state } from '../public/lib/store.js'
+import { state, applyWatchTarget, watchTimeFor } from '../public/lib/store.js'
 import { fallbackQueryOf } from '../src/search-title.js'
 import { rewriteManifest } from '../src/lib/manifest.js'
 import { assertPublicUrl } from '../src/lib/url.js'
@@ -219,6 +219,52 @@ test('试播超时不算死线路，点开播放后改判可播放', () => {
   assert.equal(lineTestState(line).text, '1080p · 可播放')
 
   state.tests = {}
+})
+
+test('下一集不继承上一集进度，同一集同一线路仍可续播', () => {
+  const saved = {
+    title: '测试剧',
+    episodeName: '第1集',
+    lineName: 'lzm3u8',
+    episodeUrl: 'https://cdn.example.com/1/index.m3u8',
+    time: 42,
+    duration: 600,
+    progress: 0.07,
+    episodeTime: 42,
+    episodeDuration: 600,
+    episodeTimeAt: 111
+  }
+
+  // 同一集、同一线路、同一地址重新进入：保留进度，续播照常生效
+  const again = applyWatchTarget(saved, { ...saved, updatedAt: 222 })
+  assert.equal(again.time, 42)
+  assert.equal(again.episodeTime, 42)
+  assert.equal(watchTimeFor(again, 'https://cdn.example.com/1/index.m3u8'), 42)
+
+  // 下一集地址和集名都变了：旧记录里的 42 秒不能挂到新地址上
+  const next = applyWatchTarget(saved, {
+    ...saved,
+    episodeName: '第2集',
+    episodeUrl: 'https://cdn.example.com/2/index.m3u8',
+    updatedAt: 333
+  })
+  assert.equal(next.time, 0)
+  assert.equal(next.duration, 0)
+  assert.equal(next.progress, 0)
+  assert.equal(next.episodeTime, 0)
+  assert.equal(next.episodeDuration, 0)
+  assert.equal(next.episodeTimeAt, 0)
+  assert.equal(watchTimeFor(next, 'https://cdn.example.com/2/index.m3u8'), 0)
+
+  // 同一集手动换线路：地址变了，也不沿用旧地址的秒数
+  const otherLine = applyWatchTarget(saved, {
+    ...saved,
+    lineName: '其他线路',
+    episodeUrl: 'https://cdn.example.com/1/other.m3u8'
+  })
+  assert.equal(otherLine.episodeTime, 0)
+  assert.equal(watchTimeFor(otherLine, 'https://cdn.example.com/1/other.m3u8'), 0)
+  assert.equal(watchTimeFor(otherLine, 'https://cdn.example.com/1/index.m3u8'), 0)
 })
 
 test('时间格式：一小时以内不显示小时位', () => {
