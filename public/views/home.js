@@ -1,7 +1,7 @@
 // 首页（TMDB banner + 精选 + 继续观看 + 分类/排行网格）。
 import { state } from '../lib/store.js'
 import { activeSourceGroup, activeSourceGroupId, activeSourceGroupName, activeSources, recordInActiveGroup, setActiveSourceGroup } from '../lib/source-groups.js'
-import { app, setTitle, showToast } from '../lib/ui.js'
+import { app, ICONS, setTitle, showToast } from '../lib/ui.js'
 import { esc, escAttr, firstChar, timeAgo } from '../lib/text.js'
 import { enabledSources, getJSON, imageUrl } from '../lib/api.js'
 import { fetchBrowsePage, fetchSourceClasses, browseCard, browseKey, openBrowseCard } from '../lib/catalog.js'
@@ -170,11 +170,10 @@ function renderHome() {
             </select>
           </label>
         </div>
-        <div class="browse-tabs" id="homeTabs" role="tablist" aria-label="分类与排行" data-nav="row">
-          ${CATEGORIES.map((category, index) => `<button type="button" class="browse-tab${index === 0 ? ' is-active' : ''}" role="tab" aria-selected="${index === 0}" data-category="${category.id}">${esc(category.title)}</button>`).join('')}
-          <span class="tab-sep" aria-hidden="true"></span>
-          <span class="tab-group" aria-hidden="true">排行</span>
-          ${CATEGORIES.filter(category => category.board).map(category => `<button type="button" class="browse-tab" role="tab" aria-selected="false" data-board="${category.board}" title="${escAttr(category.boardLabel + '（' + category.title + '榜单）')}">${esc(category.boardLabel)}</button>`).join('')}
+        <div class="home-tabs-bar">
+          <button type="button" class="home-tabs-arrow" id="homeTabsPrev" aria-label="向左滚动分类" aria-controls="homeTabs" hidden>${ICONS.arrow}</button>
+          <div class="browse-tabs" id="homeTabs" role="tablist" aria-label="分类与排行" data-nav="row"></div>
+          <button type="button" class="home-tabs-arrow" id="homeTabsNext" aria-label="向右滚动分类" aria-controls="homeTabs" hidden>${ICONS.arrow}</button>
         </div>
         <div class="board-grid home-grid" id="homeGrid" data-nav="grid"></div>
         <div class="board-foot" id="homeGridFoot"></div>
@@ -292,10 +291,71 @@ let homeMoreObserver = null
 const homeCategoryCache = new Map()
 const homeBoardCache = new Map()
 
+// 按整行宽度判断，避免箭头本身占位导致窗口变宽后仍然显示。
+function updateHomeTabArrows() {
+  const tabs = document.getElementById('homeTabs')
+  if (!tabs || tvMode) return
+  const prev = document.getElementById('homeTabsPrev')
+  const next = document.getElementById('homeTabsNext')
+  const fits = tabs.scrollWidth <= tabs.parentElement.clientWidth
+  if (prev.hidden !== fits) prev.hidden = next.hidden = fits
+  if (fits) return
+  prev.disabled = tabs.scrollLeft <= 1
+  next.disabled = tabs.scrollLeft + tabs.clientWidth >= tabs.scrollWidth - 1
+}
+
+if (!tvMode) window.addEventListener('resize', updateHomeTabArrows)
+
+function bindHomeTabScroll(tabs) {
+  const pageBy = direction => tabs.scrollBy({
+    left: direction * tabs.clientWidth * 0.8,
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  })
+  document.getElementById('homeTabsPrev').onclick = () => pageBy(-1)
+  document.getElementById('homeTabsNext').onclick = () => pageBy(1)
+  tabs.addEventListener('scroll', updateHomeTabArrows, { passive: true })
+
+  // 触屏、触控板横滑交给浏览器。普通滚轮在分类栏两端仍能上下滚动页面。
+  tabs.addEventListener('wheel', event => {
+    if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY || tabs.scrollWidth <= tabs.clientWidth) return
+    const before = tabs.scrollLeft
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? tabs.clientWidth : 1
+    tabs.scrollLeft += event.deltaY * unit
+    if (tabs.scrollLeft !== before) event.preventDefault()
+  }, { passive: false })
+
+  // 只在拖动超过阈值后由分类栏捕获指针，松开时不会点到手下的分类按钮。
+  let drag = null
+  tabs.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || tabs.scrollWidth <= tabs.clientWidth) return
+    drag = { id: event.pointerId, x: event.clientX, left: tabs.scrollLeft }
+  })
+  tabs.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return
+    const distance = drag.x - event.clientX
+    if (!tabs.hasPointerCapture(drag.id)) {
+      if (Math.abs(distance) < 5) return
+      tabs.setPointerCapture(drag.id)
+      tabs.classList.add('is-dragging')
+    }
+    tabs.scrollLeft = drag.left + distance
+  })
+  const endDrag = event => {
+    if (!drag || event.pointerId !== drag.id) return
+    drag = null
+    tabs.classList.remove('is-dragging')
+  }
+  tabs.addEventListener('pointerup', endDrag)
+  tabs.addEventListener('pointercancel', endDrag)
+  tabs.addEventListener('lostpointercapture', endDrag)
+  tabs.addEventListener('pointerleave', endDrag)
+}
+
 function bindHomeLibrary(myToken) {
   const tabs = document.getElementById('homeTabs')
   const grid = document.getElementById('homeGrid')
   if (!tabs || !grid) return
+  if (!tvMode) bindHomeTabScroll(tabs)
 
   document.getElementById('homeSourceGroup')?.addEventListener('change', event => {
     setActiveSourceGroup(event.target.value)
@@ -318,15 +378,18 @@ function bindHomeLibrary(myToken) {
   })
 
   tabs.addEventListener('click', event => {
-    const boardTab = event.target.closest('[data-board]')
-    if (boardTab) {
-      if (boardTab.classList.contains('is-active')) return
-      switchHomeBoard(boardTab.dataset.board, myToken)
-      return
+    const tab = event.target.closest('.browse-tab')
+    if (!tab) return
+    // 点击边缘露出一部分的分类时，只滚动分类栏，不改变页面的纵向位置。
+    if (!tvMode && tabs.scrollWidth > tabs.clientWidth) {
+      const view = tabs.getBoundingClientRect()
+      const rect = tab.getBoundingClientRect()
+      if (rect.left < view.left) tabs.scrollLeft += rect.left - view.left
+      else if (rect.right > view.right) tabs.scrollLeft += rect.right - view.right
     }
-    const tab = event.target.closest('[data-category]')
-    if (!tab || tab.dataset.category === activeHomeCategory()) return
-    switchHomeCategory(tab.dataset.category, myToken)
+    if (tab.classList.contains('is-active')) return
+    if (tab.dataset.board) switchHomeBoard(tab.dataset.board, myToken)
+    else switchHomeCategory(tab.dataset.category, myToken)
   })
   grid.addEventListener('click', event => {
     const browse = event.target.closest('[data-browse-title]')
@@ -362,6 +425,7 @@ async function setHomeSourceMode(sourceId, myToken) {
       if (mode) mode.value = ''
     } else {
       tabs.innerHTML = '<span class="board-loading"><span class="spinner"></span>读取接口分类…</span>'
+      updateHomeTabArrows()
       try {
         const classes = await fetchSourceClasses(source)
         // 已经离开首页（切去「我的」等）就别再碰旧页面，等回来时 renderHome 会重新跑一遍
@@ -384,6 +448,8 @@ async function setHomeSourceMode(sourceId, myToken) {
   homeTabCategories = categories
   tabs.innerHTML = categories.map((category, index) => `<button type="button" class="browse-tab${index === 0 ? ' is-active' : ''}" role="tab" aria-selected="${index === 0}" data-category="${escAttr(category.id)}">${esc(category.title)}</button>`).join('') +
     (!sourceId ? `<span class="tab-sep" aria-hidden="true"></span><span class="tab-group" aria-hidden="true">排行</span>${CATEGORIES.filter(category => category.board).map(category => `<button type="button" class="browse-tab" role="tab" aria-selected="false" data-board="${category.board}" title="${escAttr(category.boardLabel + '（' + category.title + '榜单）')}">${esc(category.boardLabel)}</button>`).join('')}` : '')
+  tabs.scrollLeft = 0
+  updateHomeTabArrows()
   switchHomeCategory(categories[0]?.id || 'movie', myToken)
   if (!sourceId) prefetchHomeCategories()
 }

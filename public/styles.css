@@ -268,7 +268,8 @@ html:not(.tv) .nav {
   filter: brightness(1.06);
 }
 
-.header-icon {
+.header-icon,
+.home-tabs-arrow {
   display: grid;
   place-items: center;
   width: 36px;
@@ -281,12 +282,14 @@ html:not(.tv) .nav {
   transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
 
-.header-icon svg {
+.header-icon svg,
+.home-tabs-arrow svg {
   width: 19px;
   height: 19px;
 }
 
-.header-icon:hover {
+.header-icon:hover,
+.home-tabs-arrow:enabled:hover {
   border-color: rgba(244, 193, 93, 0.45);
   color: var(--text);
 }
@@ -870,6 +873,87 @@ body.is-home.home-no-hero .site-header {
   background: #0b0d12;
 }
 
+/* 首屏横图还没到（进首页、从设置返回首页都会重铺一次首屏）：hero 整屏先铺骨架 + 行进进度条。
+   原来骨架样式只写在 tv.css 的 html.tv 作用域里，手机壳里加载时只剩一块纯黑 */
+.home-hero-skeleton {
+  display: none;
+}
+
+.home-featured.is-loading .home-hero-art,
+.home-featured.is-loading .home-hero-copy,
+.home-featured.is-loading .home-featured-track {
+  visibility: hidden;
+}
+
+.home-featured.is-loading .home-hero-skeleton {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  display: block;
+  background:
+    radial-gradient(120% 80% at 50% 0%, #1a1d28 0%, #0d0f16 52%, #07080b 100%),
+    linear-gradient(115deg, #090b10 0%, #151822 42%, #090b10 78%);
+  background-size: 100% 100%, 220% 100%;
+  animation: heroSkeletonShimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes heroSkeletonShimmer {
+  from { background-position: 0 0, 100% 0; }
+  to { background-position: 0 0, 0 0; }
+}
+
+.hero-skeleton-track {
+  display: none;
+}
+
+.hero-loading {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  width: min(220px, 58vw);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.hero-loading-text {
+  color: #c8cfdd;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
+.hero-loading-bar {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(244, 193, 93, 0.18);
+}
+
+.hero-loading-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(244, 193, 93, 0), #f4c15d 40%, #ffd98a 62%, rgba(244, 193, 93, 0));
+  animation: heroLoadingSlide 1.15s ease-in-out infinite;
+}
+
+@keyframes heroLoadingSlide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(260%); }
+}
+
 .home-hero-art {
   position: absolute;
   top: 0;
@@ -1142,17 +1226,60 @@ body.is-home.home-no-hero .site-header {
   accent-color: var(--accent);
 }
 
-/* 首页分类 tab：滚到网格时吸在顶栏下面，方便随时切分类。
- * 只作用于网页端，电视端的字号和间距仍由 tv.css 决定。 */
-html:not(.tv) .home-library .browse-tabs {
+/* 整行吸在顶栏下面，左右按钮留在滚动区域外，不盖住首尾分类。 */
+html:not(.tv) .home-tabs-bar {
   position: sticky;
   top: var(--header-h);
   z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 10px 0 4px;
-  padding-top: 8px;
+  border-bottom: 1px solid var(--line);
   background: rgba(7, 8, 11, 0.94);
   -webkit-backdrop-filter: blur(16px) saturate(1.15);
   backdrop-filter: blur(16px) saturate(1.15);
+}
+
+.home-tabs-arrow {
+  margin-top: 6px;
+  padding: 0;
+  color: var(--accent);
+}
+
+.home-tabs-arrow:disabled {
+  color: var(--dim);
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 长列表两侧的半个字淡出；首尾按钮的内边距足够让完整标题保持清晰。 */
+.home-tabs-arrow:not([hidden]) + .browse-tabs {
+  --tab-fade: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: var(--tab-fade);
+  mask-image: var(--tab-fade);
+}
+
+#homeTabsPrev svg {
+  transform: rotate(180deg);
+}
+
+html:not(.tv) .home-library .browse-tabs {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 8px;
+  border-bottom: 0;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.browse-tabs.is-dragging,
+.browse-tabs.is-dragging .browse-tab {
+  cursor: grabbing;
 }
 
 html:not(.tv) .home-library .browse-tabs .browse-tab {
@@ -1164,6 +1291,7 @@ html:not(.tv) .home-library .browse-tabs .browse-tab {
 html:not(.tv) .home-library .browse-tabs .browse-tab::after {
   left: 20px;
   right: 20px;
+  bottom: 0;
 }
 
 /* 分类和排行分两组：一条竖线加一个「排行」小标签 */
@@ -2024,6 +2152,322 @@ body.drawer-open {
   box-shadow: var(--shadow);
 }
 
+/* 手机/平板壳的「横屏播放」：同一个播放窗口原地转 90° 铺满整屏，不换播放器、不重新加载。
+   页面本身保持竖屏不动（壳里会锁竖屏方向并收起系统栏），所以按 100vw/100vh 精确铺满。 */
+body.landscape-stage {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* 详情页的入场动画带着 transform 填充态，会改变 fixed 定位的包含块，横屏期间先摘掉 */
+body.landscape-stage .detail {
+  animation: none;
+  transform: none;
+}
+
+.player-shell.is-landscape {
+  position: fixed;
+  top: 0;
+  left: 100vw;
+  right: auto;
+  bottom: auto;
+  width: 100vh;
+  height: 100vw;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transform: rotate(90deg);
+  transform-origin: 0 0;
+  z-index: 9999;
+  /* 横屏里手指横滑是快进/快退手势，不让浏览器当成滚动/缩放抢走 */
+  touch-action: none;
+}
+
+/* 横屏时左上角「正在播放」状态条会压画面，直接收掉；提示文字挪到左上角、倍速提示挪到顶部居中 */
+.player-shell.is-landscape .player-stage {
+  display: none;
+}
+
+.player-shell.is-landscape .player-message {
+  top: 12px;
+  bottom: auto;
+  left: 14px;
+  max-width: calc(100% - 170px);
+}
+
+.player-shell.is-landscape .player-speed-tag {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* 播放器下方那排按钮 + 片头片尾 / 选集面板在横屏里搬到窗口底部：
+   跟着 is-idle 3 秒后淡出，碰一下画面再回来，看片时不挡画面 */
+.landscape-extra {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.landscape-extra > * {
+  pointer-events: auto;
+}
+
+.player-shell.is-landscape.is-idle .landscape-extra {
+  opacity: 0;
+}
+
+.player-shell.is-landscape.is-idle .landscape-extra > * {
+  pointer-events: none;
+}
+
+/* 横屏舞台里的进度条：竖屏不显示（竖屏用 <video controls> 自带进度条） */
+.landscape-progress {
+  display: none;
+}
+
+.player-shell.is-landscape .landscape-extra .player-bar {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 2px;
+  padding: 26px 14px 10px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0));
+}
+
+.player-shell.is-landscape .landscape-extra .player-actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: auto;
+  margin-left: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.player-shell.is-landscape .landscape-extra .player-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.player-shell.is-landscape .landscape-extra .player-actions .btn,
+.player-shell.is-landscape .landscape-extra .player-actions #prevEp,
+.player-shell.is-landscape .landscape-extra .player-actions #nextEp {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.player-shell.is-landscape .landscape-extra .landscape-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.landscape-time {
+  min-width: 42px;
+  color: rgba(255, 255, 255, 0.82);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.landscape-seek {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+  background: transparent;
+}
+
+/* 横屏舞台里的选集：默认收起，点底部「选集」才在按钮条上方展开 */
+.player-shell.is-landscape .landscape-extra #episodeSection:not([hidden]) {
+  display: none;
+}
+
+.player-shell.is-landscape.episodes-open .landscape-extra #episodeSection:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  max-height: 56%;
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(10, 12, 18, 0.92);
+  overflow: hidden;
+}
+
+.player-shell.is-landscape .landscape-extra #episodeSection .ep-head {
+  margin-bottom: 8px;
+}
+
+.player-shell.is-landscape .landscape-extra #episodeSection .ep-head h2 {
+  font-size: 16px;
+}
+
+.player-shell.is-landscape .landscape-extra #episodeSection .ep-grid {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 6px;
+}
+
+/* 横屏舞台里的片头片尾面板：同样收在按钮条上方 */
+.player-shell.is-landscape .landscape-extra .skip-panel {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(10, 12, 18, 0.92);
+  overflow-x: auto;
+}
+
+.player-shell.is-landscape .landscape-extra .skip-panel .skip-info,
+.player-shell.is-landscape .landscape-extra .skip-panel .skip-actions {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 横屏左右滑动快进/快退时画面正中的提示条 */
+.landscape-seek-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 8;
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(8, 9, 12, 0.72);
+  color: #fff;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* ---------- 投屏设备面板（画在播放窗口内部） ----------
+   面板挂在 #playerShell 里：竖屏时盖在视频窗口上，横屏舞台把整个窗口转了 90°，
+   面板跟着一起转，所以横屏下点「投屏」不会再弹出一个竖屏样式的系统弹窗。 */
+.cast-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: rgba(6, 8, 12, 0.78);
+}
+
+.cast-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, 94%);
+  max-height: 88%;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: rgba(14, 16, 24, 0.96);
+  box-shadow: var(--shadow);
+}
+
+.cast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cast-head strong {
+  font-size: 14px;
+}
+
+.cast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cast-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cast-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.cast-device {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cast-device:hover {
+  border-color: var(--line-strong);
+}
+
+.cast-device.is-on {
+  border-color: rgba(244, 193, 93, 0.7);
+  background: rgba(244, 193, 93, 0.12);
+  color: var(--accent);
+}
+
+.cast-empty {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.cast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .player-media {
   position: absolute;
   top: 0;
@@ -2173,11 +2617,12 @@ body.drawer-open {
   display: none;
 }
 
+/* 时钟、网速、进度这组 HUD 的背景透明度为 0：只留文字和阴影，不压暗画面 */
 .player-hud span {
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(8, 9, 12, 0.5);
-  backdrop-filter: blur(6px);
+  background: transparent;
+  backdrop-filter: none;
 }
 
 /* 时钟和网速合成一块，时间轴自己一块，中间留缝 */
@@ -2193,8 +2638,8 @@ body.drawer-open {
 .player-hud .hud-right span {
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(8, 9, 12, 0.5);
-  backdrop-filter: blur(6px);
+  background: transparent;
+  backdrop-filter: none;
 }
 
 .hud-net {
@@ -2277,6 +2722,12 @@ body.drawer-open {
 .player-bar .player-cast svg {
   width: 14px;
   height: 14px;
+}
+
+/* 壳里 DLNA 投屏连上后按钮点亮，提示当前正在投屏 */
+.player-bar .player-cast.is-casting {
+  border-color: rgba(244, 193, 93, 0.7);
+  color: var(--accent);
 }
 
 /* 播放中 3 秒没碰屏幕：HUD 淡出，碰一下画面立刻回来 */
@@ -4014,14 +4465,18 @@ html:not(.tv) .source-list.is-scroll {
     --header-h: 62px;
   }
 
-  /* 手机上五个分类要尽量一屏排开，字号保持放大、左右内边距收紧 */
+  /* 窄屏给分类标题留出空间，箭头仍保留完整的点击区域。 */
+  html:not(.tv) .home-tabs-bar {
+    gap: 0;
+  }
+
   html:not(.tv) .home-library .browse-tabs .browse-tab {
-    padding: 12px 14px 14px;
+    padding: 12px 10px 14px;
   }
 
   html:not(.tv) .home-library .browse-tabs .browse-tab::after {
-    left: 14px;
-    right: 14px;
+    left: 10px;
+    right: 10px;
   }
 
   /* 手机上一排放不下分组标签，横滑时露出半个「排」字更像溢出，直接去掉 */
