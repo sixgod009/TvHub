@@ -364,7 +364,9 @@ try {
       page.evaluate(() => ({
         tv: document.documentElement.classList.contains('tv'),
         cards: document.querySelectorAll('.home-featured-track [data-featured]').length,
-        booted: window.__booted
+        booted: window.__booted,
+        // 两个原生 select 在电视上会把遥控器焦点困住，必须隐藏
+        sourceBarHidden: getComputedStyle(document.getElementById('homeSourceBar')).display === 'none'
       })),
       page.evaluate(FOCUS)
     ])
@@ -372,6 +374,7 @@ try {
     if (state.booted !== 1) errors.push(`启动握手回了 ${state.booted} 次，应该恰好 1 次`)
     if (focus.id !== 'heroScrim') errors.push(`启动后焦点不在首屏大图上，而在：${JSON.stringify(focus)}`)
     if (state.cards !== FEATURED.length) errors.push(`首屏精选是 ${state.cards} 张，应该是 ${FEATURED.length} 张`)
+    if (!state.sourceBarHidden) errors.push('电视端首页还显示着接口下拉（会困住遥控器焦点）')
   })
 
   await step('遥控器：大图、精选条、顶栏之间来回', async () => {
