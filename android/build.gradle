@@ -1,21 +1,106 @@
-// 电视壳工程：WebView 跑现有网页，原生 ExoPlayer 负责播放。
-buildscript {
-    ext {
-        kotlinVersion = '2.0.21'
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// 前端静态资源随 APK 打包，壳从 appassets 本地域加载；远端地址只保留给数据接口过渡代理。
+// 换 Worker 域名时用 -PtvhubUrl=https://xxx 覆盖，不必改代码。
+def remoteUrl = (project.findProperty('tvhubUrl') ?: 'https://tvhub.shenzjd.workers.dev').toString()
+def remoteUri = new java.net.URI(remoteUrl)
+def remoteOrigin = "${remoteUri.scheme}://${remoteUri.host}" + (remoteUri.port > 0 ? ":${remoteUri.port}" : '')
+def useLocalWeb = (project.findProperty('tvhubLocal') ?: 'true').toString().toBoolean()
+// CI 按 tag 传：-PversionName=1.2.11 -PversionCode=10211；本地不传就用默认值
+def appVersionName = (project.findProperty('versionName') ?: '1.2.11').toString()
+def appVersionCode = (project.findProperty('versionCode') ?: '10211').toString().toInteger()
+def releaseRepository = (project.findProperty('tvhubRepository') ?: 'sixgod009/TvHub').toString()
+if (!(releaseRepository ==~ /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/)) {
+    throw new GradleException('tvhubRepository 必须是 owner/repo 格式')
+}
+
+// 正式签名放 android/keystore.properties（已 gitignore）。没有配置时回退 debug 签名，
+// 保证本地与 CI 随时能出可安装包；正式分发前务必补上，换签名会导致老用户无法覆盖安装。
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystoreProps.load(it) }
+}
+def hasReleaseKey = keystoreProps['storeFile'] && keystoreProps['storePassword'] && keystoreProps['keyAlias'] && keystoreProps['keyPassword']
+
+android {
+    namespace 'com.shenzjd.tvhub'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.shenzjd.tvhub'
+        minSdk 23
+        targetSdk 34
+        // CI 用 tag 覆盖：-PversionName=1.2.11 -PversionCode=10211
+        versionCode appVersionCode
+        versionName appVersionName
+        // 本地入口固定 appassets；远端 Origin 用于尚未本地化的数据接口和更新检查。
+        buildConfigField 'String', 'TVHUB_URL', '"https://appassets.androidplatform.net/index.html"'
+        buildConfigField 'String', 'TVHUB_REMOTE', "\"${remoteOrigin}\""
+        buildConfigField 'boolean', 'USE_LOCAL_WEB', useLocalWeb.toString()
+        buildConfigField 'String', 'RELEASE_REPOSITORY', "\"${releaseRepository}\""
+        // 当前依赖没有 ABI 专属库，手机/平板和电视共用一个 APK。
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
+        }
     }
-    repositories {
-        google()
-        mavenCentral()
+
+    sourceSets {
+        main {
+            // public/ 是唯一前端源，构建时直接打进 assets，不在仓库里复制第二份。
+            assets.srcDir rootProject.file('../public')
+        }
     }
-    dependencies {
-        classpath 'com.android.tools.build:gradle:8.7.3'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion"
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/*.kotlin_module', 'DebugProbesKt.bin']
+        }
     }
 }
 
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-    }
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
+    implementation 'androidx.media3:media3-ui:1.4.1'
+    // 本地前端：appassets 域 + AssetManager；数据接口用 OkHttp 直接访问上游/过渡 Worker
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }
